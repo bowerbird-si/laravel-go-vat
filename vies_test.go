@@ -62,6 +62,28 @@ func TestViesClientRequest(t *testing.T) {
 	if valid, err := client.CheckVAT(ctx, "NL", "000000000B00"); valid || !errors.Is(err, context.Canceled) {
 		t.Errorf("canceled CheckVAT = %t, %v", valid, err)
 	}
+
+	// Response for a different VAT number or missing countryCode/vatNumber with valid=true must fail closed.
+	mismatchPayloads := []string{
+		`<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>DE</v:countryCode><v:vatNumber>000000000</v:vatNumber><v:valid>true</v:valid></v:checkVatResponse>`,
+		`<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>NL</v:countryCode><v:vatNumber>000000000B00</v:vatNumber><v:valid>false</v:valid></v:checkVatResponse>`,
+		`<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:valid>true</v:valid></v:checkVatResponse>`,
+	}
+	for i, payload := range mismatchPayloads {
+		ms := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, soapEnvelope(soap11, payload))
+		}))
+		mc, err := NewViesClient(WithViesEndpoint(ms.URL), AllowInsecureViesHTTP())
+		if err != nil {
+			ms.Close()
+			t.Fatal(err)
+		}
+		valid, err := mc.CheckVAT(t.Context(), "BE", "0000000000")
+		ms.Close()
+		if valid || !errors.Is(err, ErrVies) {
+			t.Errorf("mismatch case %d: CheckVAT = (%t, %v), want (false, ErrVies)", i, valid, err)
+		}
+	}
 }
 
 func TestParseViesSOAPResponse(t *testing.T) {

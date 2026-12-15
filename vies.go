@@ -188,7 +188,31 @@ func (c *ViesClient) GetInfo(ctx context.Context, countryCode, vatNumber string)
 	if status != http.StatusOK {
 		return ViesInfo{}, &ViesError{StatusCode: status, Message: "unexpected HTTP status", Transient: transient}
 	}
+	if !viesResponseMatches(info, countryCode, vatNumber) {
+		return ViesInfo{}, &ViesError{StatusCode: status, Message: "VIES response VAT identifier mismatch"}
+	}
 	return info, nil
+}
+
+func viesResponseMatches(info ViesInfo, countryCode, vatNumber string) bool {
+	respCountry := strings.ToUpper(strings.TrimSpace(info.CountryCode))
+	respNumber := normalizeViesNumber(info.VATNumber)
+	reqCountry := strings.ToUpper(strings.TrimSpace(countryCode))
+	reqNumber := normalizeViesNumber(vatNumber)
+	if info.Valid {
+		return respCountry == reqCountry && respNumber == reqNumber
+	}
+	if respCountry != "" && respCountry != reqCountry {
+		return false
+	}
+	if respNumber != "" && respNumber != reqNumber {
+		return false
+	}
+	return true
+}
+
+func normalizeViesNumber(number string) string {
+	return strings.ReplaceAll(strings.ToUpper(strings.TrimSpace(number)), " ", "")
 }
 
 func isTimeout(err error) bool {

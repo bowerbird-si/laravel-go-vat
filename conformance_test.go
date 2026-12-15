@@ -359,7 +359,19 @@ func TestConformanceVies(t *testing.T) {
 				}
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Content-Type", "text/xml; charset=utf-8")
-					_, _ = w.Write([]byte(soapCheckVatEnvelope(c.Response)))
+					fields := make(map[string]any, len(c.Response)+2)
+					for k, v := range c.Response {
+						fields[k] = v
+					}
+					if _, ok := fields["valid"]; ok {
+						if _, hasCC := fields["countryCode"]; !hasCC {
+							fields["countryCode"] = c.Country
+						}
+						if _, hasVN := fields["vatNumber"]; !hasVN {
+							fields["vatNumber"] = c.Number
+						}
+					}
+					_, _ = w.Write([]byte(soapCheckVatEnvelope(fields)))
 				}))
 				defer srv.Close()
 				client, err := vat.NewViesClient(vat.WithViesEndpoint(srv.URL), vat.AllowInsecureViesHTTP())
@@ -388,7 +400,19 @@ func TestConformanceVies(t *testing.T) {
 				}
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Content-Type", "text/xml; charset=utf-8")
-					_, _ = w.Write([]byte(soapCheckVatEnvelope(c.Response)))
+					fields := make(map[string]any, len(c.Response)+2)
+					for k, v := range c.Response {
+						fields[k] = v
+					}
+					if _, ok := fields["valid"]; ok {
+						if _, hasCC := fields["countryCode"]; !hasCC {
+							fields["countryCode"] = c.Country
+						}
+						if _, hasVN := fields["vatNumber"]; !hasVN {
+							fields["vatNumber"] = c.Number
+						}
+					}
+					_, _ = w.Write([]byte(soapCheckVatEnvelope(fields)))
 				}))
 				defer srv.Close()
 				client, err := vat.NewViesClient(vat.WithViesEndpoint(srv.URL), vat.AllowInsecureViesHTTP())

@@ -67,11 +67,11 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-vat/blob/main/docs/in
 <!-- kit:compatibility -->
 | Module | Framework | Lowest supported | Latest tested | Go |
 | --- | --- | --- | --- | --- |
-| `github.com/bowerbird-si/laravel-go-vat` | none | — | — | 1.27 |
+| `github.com/bowerbird-si/laravel-go-vat` | `go.laravel.com` v0.3.0 | v0.3.0 | v0.3.0 | 1.27 |
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-33 tests · 234 PHP fixtures · 6 fuzz targets (counted by `kit readme`)
+46 tests · 234 PHP fixtures · 6 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
