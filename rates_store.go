@@ -130,7 +130,11 @@ func (s *FileRatesStore) Save(ctx context.Context, snapshot RatesSnapshot) error
 			if rates == nil {
 				rates = map[string]float64{}
 			}
-			history = append(history, jsonPeriod{EffectiveFrom: p.EffectiveFrom.Format(time.RFC3339), Rates: rates})
+			effective := p.EffectiveFrom.Format(time.RFC3339)
+			if p.DateOnly {
+				effective = p.EffectiveFrom.UTC().Format(time.DateOnly)
+			}
+			history = append(history, jsonPeriod{EffectiveFrom: effective, Rates: rates})
 		}
 		entries[country] = history
 	}

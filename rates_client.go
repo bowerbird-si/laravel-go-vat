@@ -142,8 +142,11 @@ func decodePeriods(data []byte) (map[string][]Period, error) {
 			if json.Unmarshal(entry["effective_from"], &date) != nil {
 				return nil, errors.New("missing or invalid VAT effective date")
 			}
+			dateOnly := false
 			effective, err := time.Parse(time.DateOnly, date)
-			if err != nil {
+			if err == nil {
+				dateOnly = true
+			} else {
 				if !rfc3339Date.MatchString(date) {
 					return nil, errors.New("invalid VAT effective date")
 				}
@@ -163,7 +166,7 @@ func decodePeriods(data []byte) (map[string][]Period, error) {
 				}
 				rates[level] = *value
 			}
-			periods = append(periods, Period{EffectiveFrom: effective, Rates: rates})
+			periods = append(periods, Period{EffectiveFrom: effective, DateOnly: dateOnly, Rates: rates})
 		}
 		result[code] = periods
 	}

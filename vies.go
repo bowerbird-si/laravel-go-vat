@@ -35,7 +35,7 @@ const (
 	viesNamespace = "urn:ec.europa.eu:taxud:vies:services:checkVat:types"
 )
 
-var viesDatePattern = regexp.MustCompile(`\A([0-9]{4}-[0-9]{2}-[0-9]{2})(Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?\z`)
+var viesDatePattern = regexp.MustCompile(`\A([0-9]{4}-[0-9]{2}-[0-9]{2})(Z|[+-](?:(?:0[0-9]|1[0-3]):[0-5][0-9]|14:00))?\z`)
 
 // ViesInfo holds the result of a VIES registration lookup.
 // PHP equivalent: the object returned by Vies\Client::getInfo.
@@ -267,11 +267,7 @@ func viesRequestDateValid(raw string, now time.Time, maxSkew time.Duration) bool
 	if !ok {
 		return false
 	}
-	diff := now.Sub(reqDate)
-	if diff < 0 {
-		diff = -diff
-	}
-	return diff <= maxSkew
+	return !reqDate.Before(now.Add(-maxSkew)) && !reqDate.After(now.Add(maxSkew))
 }
 
 func parseViesRequestDate(raw string) (time.Time, bool) {

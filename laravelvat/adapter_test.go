@@ -186,7 +186,7 @@ func TestConfigDiagnosticsOmitStringsAndOverrides(t *testing.T) {
 func TestCacheRatesStoreLifecycle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := cache.New(cache.NewMemoryStore(), "test:")
-		store := mustStore(t, WithCache(c), WithCacheKey("rates"), WithStaleTTL(time.Hour))
+		store := mustStore(t, WithCache(c, ""), WithCacheKey("rates"), WithStaleTTL(time.Hour))
 		ctx := t.Context()
 		requireCacheMiss(t, ctx, store)
 		want := snapshot(time.Now())
@@ -206,7 +206,7 @@ func TestCacheRatesStoreRejectsCorruptAndOversizedData(t *testing.T) {
 	ctx := t.Context()
 	backend := cache.NewMemoryStore()
 	c := cache.New(backend, "")
-	store := mustStore(t, WithCache(c), WithMaxCacheBytes(512))
+	store := mustStore(t, WithCache(c, ""), WithMaxCacheBytes(512))
 	valid := `{"version":1,"updated_at":"2026-01-01T00:00:00Z","periods":{"NL":[{"effective_from":"2020-01-01T00:00:00Z","rates":{"standard":21}}]}}`
 	for name, payload := range map[string]string{
 		"malformed":      "{",
@@ -241,7 +241,7 @@ func TestCacheRatesStoreRejectsCorruptAndOversizedData(t *testing.T) {
 	if _, found, err := store.Load(ctx); err != nil || !found {
 		t.Fatalf("recovered Load() = (_, %t, %v)", found, err)
 	}
-	tiny := mustStore(t, WithCache(c), WithMaxCacheBytes(1))
+	tiny := mustStore(t, WithCache(c, ""), WithMaxCacheBytes(1))
 	if err := tiny.Save(ctx, snapshot(time.Now())); !errors.Is(err, vat.ErrResponseTooLarge) {
 		t.Fatalf("oversized Save() = %v", err)
 	}
@@ -254,7 +254,7 @@ func TestCacheRatesStoreRejectsCorruptAndOversizedData(t *testing.T) {
 
 func TestCacheRatesStoreStaleWhileFeedUnavailable(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	store := mustStore(t, WithCache(cache.New(cache.NewMemoryStore(), "")))
+	store := mustStore(t, WithCache(cache.New(cache.NewMemoryStore(), ""), ""))
 	if err := store.Save(t.Context(), snapshot(now)); err != nil {
 		t.Fatal(err)
 	}
@@ -559,6 +559,38 @@ func TestCacheStorePreDecodeLimitPrefixAndFutureRejection(t *testing.T) {
 		t.Fatalf("expected prefixed key to be populated, got len=%d, %v", len(prefixed), err)
 	}
 
+	// Two prefixed caches sharing one backing store stay isolated.
+	sharedMem := cache.NewMemoryStore()
+	storeA := mustStore(t, WithCache(cache.New(sharedMem, "appA_"), "appA_"), WithCacheKey("vat:rates"))
+	storeB := mustStore(t, WithCache(cache.New(sharedMem, "appB_"), "appB_"), WithCacheKey("vat:rates"))
+	if err := storeA.Save(t.Context(), snapshot(now)); err != nil {
+		t.Fatal(err)
+	}
+	requireCacheMiss(t, t.Context(), storeB)
+	if _, found, err := storeA.Load(t.Context()); err != nil || !found {
+		t.Fatalf("storeA Load = (%t, %v)", found, err)
+	}
+
+	// CacheRatesStore preserves DateOnly vs explicit UTC-midnight timestamps across round trips.
+	dateOnlyStore := mustStore(t, WithCacheStore(cache.NewMemoryStore(), "tz_"), WithCacheKey("vat:rates"))
+	orig := vat.RatesSnapshot{
+		UpdatedAt: now,
+		Periods: map[string][]vat.Period{
+			"NL": {
+				{EffectiveFrom: time.Date(2019, 1, 1, 0, 0, 0, 0, time.UTC), DateOnly: true, Rates: map[string]float64{"standard": 21}},
+				{EffectiveFrom: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), DateOnly: false, Rates: map[string]float64{"standard": 22}},
+			},
+		},
+	}
+	if err := dateOnlyStore.Save(t.Context(), orig); err != nil {
+		t.Fatal(err)
+	}
+	roundTripped, found, err := dateOnlyStore.Load(t.Context())
+	if err != nil || !found || len(roundTripped.Periods["NL"]) != 2 ||
+		!roundTripped.Periods["NL"][0].DateOnly || roundTripped.Periods["NL"][1].DateOnly {
+		t.Fatalf("DateOnly roundtrip mismatch: %+v, found=%t, err=%v", roundTripped, found, err)
+	}
+
 	// Future-dated cached snapshot (years ahead) must NOT suppress refresh.
 	futureStore := mustStore(t, WithCacheStore(cache.NewMemoryStore(), "fut_"), WithCacheKey("vat:rates"))
 	if err := futureStore.Save(t.Context(), snapshot(now.Add(365*24*time.Hour))); err != nil {
@@ -587,7 +619,7 @@ func TestRuleRejectsUnqualifiedAndStaleViesSOAP(t *testing.T) {
 	cases := []struct {
 		name, body string
 	}{
-		{"empty namespace", `<Envelope xmlns="http://schemas.xmlsoap.org/soap/envelope/"><Body><checkVatResponse><countryCode>NL</countryCode><vatNumber>000000000B00</vatNumber><requestDate>2026-01-01</requestDate><valid>true</valid></checkVatResponse></Body></Envelope>`},
+		{"empty namespace", `<Envelope xmlns="http://schemas.xmlsoap.org/soap/envelope/"><Body><checkVatResponse xmlns=""><countryCode>NL</countryCode><vatNumber>000000000B00</vatNumber><requestDate>2026-01-01</requestDate><valid>true</valid></checkVatResponse></Body></Envelope>`},
 		{"stale requestDate", `<Envelope xmlns="http://schemas.xmlsoap.org/soap/envelope/"><Body><checkVatResponse xmlns="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><countryCode>NL</countryCode><vatNumber>000000000B00</vatNumber><requestDate>2025-12-01</requestDate><valid>true</valid></checkVatResponse></Body></Envelope>`},
 	}
 	for _, tc := range cases {

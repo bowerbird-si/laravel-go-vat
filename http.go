@@ -45,8 +45,8 @@ func (cfg httpConfig) build(redirect func(*http.Request, []*http.Request) error)
 }
 
 func sameOriginRedirect(origin *url.URL) func(*http.Request, []*http.Request) error {
-	originScheme := strings.ToLower(origin.Scheme)
-	originHost := strings.ToLower(origin.Hostname())
+	originScheme := asciiLower(origin.Scheme)
+	originHost := asciiLower(origin.Hostname())
 	originPort := effectivePort(originScheme, origin.Port())
 
 	return func(req *http.Request, via []*http.Request) error {
@@ -56,14 +56,47 @@ func sameOriginRedirect(origin *url.URL) func(*http.Request, []*http.Request) er
 		if req.URL == nil || req.URL.User != nil {
 			return errors.New("invalid redirect destination")
 		}
-		scheme := strings.ToLower(req.URL.Scheme)
-		host := strings.ToLower(req.URL.Hostname())
+		rawHost := req.URL.Hostname()
+		if !isASCII(rawHost) {
+			return errors.New("non-ASCII redirect host rejected")
+		}
+		scheme := asciiLower(req.URL.Scheme)
+		host := asciiLower(rawHost)
 		port := effectivePort(scheme, req.URL.Port())
 		if scheme != originScheme || host != originHost || port != originPort {
 			return errors.New("cross-origin redirect rejected")
 		}
 		return nil
 	}
+}
+
+func isASCII(s string) bool {
+	for i := range len(s) {
+		if s[i] > 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func asciiLower(s string) string {
+	var b strings.Builder
+	for i := range len(s) {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			if b.Len() == 0 {
+				b.Grow(len(s))
+				b.WriteString(s[:i])
+			}
+			b.WriteByte(c + ('a' - 'A'))
+		} else if b.Len() > 0 {
+			b.WriteByte(c)
+		}
+	}
+	if b.Len() == 0 {
+		return s
+	}
+	return b.String()
 }
 
 func effectivePort(scheme, port string) string {

@@ -24,7 +24,7 @@ verified = 2026-12-15
 
 [[ability]]
 id = "countries.list"
-upstream = "Countries (Iterator over all 250 ISO-3166-1-alpha2 country codes including XI)"
+upstream = "Countries (Iterator over 250 country entries including XI)"
 status = "covered"
 core = true
 tests = [
@@ -343,7 +343,7 @@ tests = [
 
 [[ability]]
 id = "geolocation.ip_validation"
-upstream = "Geolocation\\IP2C and Geolocation\\IP2Country interpolate raw IP strings into outbound HTTP URLs"
+upstream = "Geolocation\\IP2C and Geolocation\\IP2Country accept unvalidated IP strings (IP2C URL-encodes the path segment; IP2Country appends the raw string to the query)"
 status = "diverged"
 core = false
 reason = "Go validates IP addresses with netip.ParseAddr (rejecting zone IDs and non-IP strings) before constructing outbound geolocation URLs, returning an empty string without sending a network request."

@@ -75,19 +75,24 @@ func TestViesClientRequest(t *testing.T) {
 	// Unicode whitespace/casefold, or missing/stale/future requestDate must fail closed.
 	rejectedPayloads := []struct {
 		name    string
+		country string
+		number  string
 		payload string
 	}{
-		{"mismatch country", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>DE</v:countryCode><v:vatNumber>000000000</v:vatNumber><v:requestDate>2026-01-01</v:requestDate><v:valid>true</v:valid></v:checkVatResponse>`},
-		{"mismatch on false", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>NL</v:countryCode><v:vatNumber>000000000B00</v:vatNumber><v:requestDate>2026-01-01</v:requestDate><v:valid>false</v:valid></v:checkVatResponse>`},
-		{"missing identifiers", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:requestDate>2026-01-01</v:requestDate><v:valid>true</v:valid></v:checkVatResponse>`},
-		{"empty namespace response", `<checkVatResponse><countryCode>BE</countryCode><vatNumber>0000000000</vatNumber><requestDate>2026-01-01</requestDate><valid>true</valid></checkVatResponse>`},
-		{"empty namespace valid field", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>BE</v:countryCode><v:vatNumber>0000000000</v:vatNumber><v:requestDate>2026-01-01</v:requestDate><valid>true</valid></v:checkVatResponse>`},
-		{"unicode nbsp around valid", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>BE</v:countryCode><v:vatNumber>0000000000</v:vatNumber><v:requestDate>2026-01-01</v:requestDate><v:valid>` + "\u00a0true\u00a0" + `</v:valid></v:checkVatResponse>`},
-		{"unicode casefold country", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>` + "\u017fE" + `</v:countryCode><v:vatNumber>0000000000</v:vatNumber><v:requestDate>2026-01-01</v:requestDate><v:valid>true</v:valid></v:checkVatResponse>`},
-		{"missing requestDate", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>BE</v:countryCode><v:vatNumber>0000000000</v:vatNumber><v:valid>true</v:valid></v:checkVatResponse>`},
-		{"malformed requestDate", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>BE</v:countryCode><v:vatNumber>0000000000</v:vatNumber><v:requestDate>not-a-date</v:requestDate><v:valid>true</v:valid></v:checkVatResponse>`},
-		{"stale requestDate", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>BE</v:countryCode><v:vatNumber>0000000000</v:vatNumber><v:requestDate>2025-12-20</v:requestDate><v:valid>true</v:valid></v:checkVatResponse>`},
-		{"future requestDate", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>BE</v:countryCode><v:vatNumber>0000000000</v:vatNumber><v:requestDate>2026-01-10</v:requestDate><v:valid>true</v:valid></v:checkVatResponse>`},
+		{"mismatch country", "BE", "0000000000", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>DE</v:countryCode><v:vatNumber>000000000</v:vatNumber><v:requestDate>2026-01-01</v:requestDate><v:valid>true</v:valid></v:checkVatResponse>`},
+		{"mismatch on false", "BE", "0000000000", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>NL</v:countryCode><v:vatNumber>000000000B00</v:vatNumber><v:requestDate>2026-01-01</v:requestDate><v:valid>false</v:valid></v:checkVatResponse>`},
+		{"missing identifiers", "BE", "0000000000", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:requestDate>2026-01-01</v:requestDate><v:valid>true</v:valid></v:checkVatResponse>`},
+		{"empty namespace response", "BE", "0000000000", `<checkVatResponse><countryCode>BE</countryCode><vatNumber>0000000000</vatNumber><requestDate>2026-01-01</requestDate><valid>true</valid></checkVatResponse>`},
+		{"empty namespace valid field", "BE", "0000000000", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>BE</v:countryCode><v:vatNumber>0000000000</v:vatNumber><v:requestDate>2026-01-01</v:requestDate><valid>true</valid></v:checkVatResponse>`},
+		{"unicode nbsp around valid", "BE", "0000000000", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>BE</v:countryCode><v:vatNumber>0000000000</v:vatNumber><v:requestDate>2026-01-01</v:requestDate><v:valid>` + "\u00a0true\u00a0" + `</v:valid></v:checkVatResponse>`},
+		{"unicode casefold country", "SE", "000000000000", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>` + "\u017fE" + `</v:countryCode><v:vatNumber>000000000000</v:vatNumber><v:requestDate>2026-01-01</v:requestDate><v:valid>true</v:valid></v:checkVatResponse>`},
+		{"missing requestDate", "BE", "0000000000", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>BE</v:countryCode><v:vatNumber>0000000000</v:vatNumber><v:valid>true</v:valid></v:checkVatResponse>`},
+		{"malformed requestDate", "BE", "0000000000", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>BE</v:countryCode><v:vatNumber>0000000000</v:vatNumber><v:requestDate>not-a-date</v:requestDate><v:valid>true</v:valid></v:checkVatResponse>`},
+		{"stale requestDate", "BE", "0000000000", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>BE</v:countryCode><v:vatNumber>0000000000</v:vatNumber><v:requestDate>2025-12-20</v:requestDate><v:valid>true</v:valid></v:checkVatResponse>`},
+		{"future requestDate", "BE", "0000000000", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>BE</v:countryCode><v:vatNumber>0000000000</v:vatNumber><v:requestDate>2026-01-10</v:requestDate><v:valid>true</v:valid></v:checkVatResponse>`},
+		{"distant future overflow requestDate", "BE", "0000000000", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>BE</v:countryCode><v:vatNumber>0000000000</v:vatNumber><v:requestDate>9999-01-01</v:requestDate><v:valid>true</v:valid></v:checkVatResponse>`},
+		{"xsd offset above +14:00", "BE", "0000000000", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>BE</v:countryCode><v:vatNumber>0000000000</v:vatNumber><v:requestDate>2026-01-01+15:00</v:requestDate><v:valid>true</v:valid></v:checkVatResponse>`},
+		{"xsd offset below -14:00", "BE", "0000000000", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>BE</v:countryCode><v:vatNumber>0000000000</v:vatNumber><v:requestDate>2026-01-01-14:01</v:requestDate><v:valid>true</v:valid></v:checkVatResponse>`},
 	}
 	for _, tc := range rejectedPayloads {
 		t.Run(tc.name, func(t *testing.T) {
@@ -99,11 +104,14 @@ func TestViesClientRequest(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			valid, err := mc.CheckVAT(t.Context(), "BE", "0000000000")
+			valid, err := mc.CheckVAT(t.Context(), tc.country, tc.number)
 			if valid || !errors.Is(err, ErrVies) {
 				t.Errorf("%s: CheckVAT = (%t, %v), want (false, ErrVies)", tc.name, valid, err)
 			}
 		})
+	}
+	if !viesRequestDateValid("2026-01-01+14:00", viesClock(), DefaultViesMaxRequestDateSkew) {
+		t.Error("expected valid +14:00 XSD offset to be accepted")
 	}
 }
 

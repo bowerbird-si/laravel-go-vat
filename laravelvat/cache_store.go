@@ -31,12 +31,11 @@ type CacheRatesStore struct {
 // CacheRatesStoreOption configures [NewCacheRatesStore], for example with [WithCacheKey].
 type CacheRatesStoreOption func(*CacheRatesStore)
 
-// WithCache uses the supplied cache, for example cache.New(cache.NewMemoryStore(), "").
-// When c uses a non-empty key prefix, pair this with [WithCachePrefix] or use
-// [WithCacheStore] so raw byte limits are enforced before JSON decoding while
-// preserving the prefix.
-func WithCache(c *cache.Cache) CacheRatesStoreOption {
-	return func(s *CacheRatesStore) { s.cache, s.store = c, nil }
+// WithCache uses the supplied cache with its explicit key prefix, for example
+// WithCache(cache.New(cache.NewMemoryStore(), ""), ""). Supplying prefix
+// explicitly keeps raw pre-decode byte limits aligned with c's key scope.
+func WithCache(c *cache.Cache, prefix string) CacheRatesStoreOption {
+	return func(s *CacheRatesStore) { s.cache, s.store, s.prefix, s.hasPrefix = c, nil, prefix, true }
 }
 
 // WithCacheStore uses a raw [cache.Store] with prefix prepended to the snapshot
@@ -104,6 +103,7 @@ type cachedRatesSnapshot struct {
 
 type cachedPeriod struct {
 	EffectiveFrom time.Time           `json:"effective_from"`
+	DateOnly      bool                `json:"date_only,omitempty"`
 	Rates         map[string]*float64 `json:"rates"`
 }
 
@@ -170,7 +170,7 @@ func DecodeCachedRatesSnapshot(raw []byte, maxBytes int64) (vat.RatesSnapshot, b
 				}
 				rates[level] = *rate
 			}
-			decoded = append(decoded, vat.Period{EffectiveFrom: period.EffectiveFrom, Rates: rates})
+			decoded = append(decoded, vat.Period{EffectiveFrom: period.EffectiveFrom, DateOnly: period.DateOnly, Rates: rates})
 		}
 		periods[country] = decoded
 	}
@@ -226,7 +226,7 @@ func (s *CacheRatesStore) Save(ctx context.Context, snapshot vat.RatesSnapshot) 
 				}
 				rates[level] = &rate
 			}
-			encoded = append(encoded, cachedPeriod{EffectiveFrom: period.EffectiveFrom, Rates: rates})
+			encoded = append(encoded, cachedPeriod{EffectiveFrom: period.EffectiveFrom, DateOnly: period.DateOnly, Rates: rates})
 		}
 		entry.Periods[country] = encoded
 	}

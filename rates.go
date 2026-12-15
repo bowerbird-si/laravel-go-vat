@@ -28,11 +28,14 @@ const (
 	maxCacheFutureSkew = 5 * time.Minute
 )
 
-// Period contains rate levels effective starting at a given instant.
+// Period contains rate levels effective starting at a given instant or calendar date.
 // PHP equivalent: Period.
 type Period struct {
 	// EffectiveFrom is the start of the period. PHP equivalent: Period::getEffectiveFrom.
 	EffectiveFrom time.Time
+	// DateOnly reports whether EffectiveFrom came from a date-only string ("YYYY-MM-DD")
+	// rather than an explicit timestamp.
+	DateOnly bool
 	// Rates maps levels to rate percentages. PHP equivalent: Period::getRates.
 	Rates map[string]float64
 }
@@ -161,22 +164,17 @@ func (r *Rates) GetRateForCountryOnDate(ctx context.Context, countryCode string,
 		return 0, ErrInvalidCountryCode
 	}
 	for _, period := range history {
-		if dateAtOrAfter(date, period.EffectiveFrom) {
+		if dateAtOrAfter(date, period) {
 			return period.GetRate(rateLevel)
 		}
 	}
 	return 0, ErrNoRateForDate
 }
 
-func isUTCMidnight(t time.Time) bool {
-	_, offset := t.Zone()
-	return offset == 0 && t.Hour() == 0 && t.Minute() == 0 && t.Second() == 0 && t.Nanosecond() == 0
-}
-
-func dateAtOrAfter(date, effectiveFrom time.Time) bool {
-	if isUTCMidnight(effectiveFrom) {
+func dateAtOrAfter(date time.Time, period Period) bool {
+	if period.DateOnly {
 		y, m, d := date.Date()
-		effY, effM, effD := effectiveFrom.UTC().Date()
+		effY, effM, effD := period.EffectiveFrom.UTC().Date()
 		if y != effY {
 			return y > effY
 		}
@@ -185,18 +183,21 @@ func dateAtOrAfter(date, effectiveFrom time.Time) bool {
 		}
 		return d >= effD
 	}
-	return !date.Before(effectiveFrom)
+	return !date.Before(period.EffectiveFrom)
 }
 
 func (r *Rates) isFreshLocked(now time.Time) bool {
 	if r.periods == nil {
 		return false
 	}
+	age := now.Sub(r.loadedAt)
+	if age < -maxCacheFutureSkew {
+		return false
+	}
 	if r.interval <= 0 {
 		return true
 	}
-	age := now.Sub(r.loadedAt)
-	return age >= -maxCacheFutureSkew && age < r.interval
+	return age < r.interval
 }
 
 func (r *Rates) load(ctx context.Context) (map[string][]Period, error) {

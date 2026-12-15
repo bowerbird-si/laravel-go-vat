@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -129,6 +130,19 @@ func TestIbericodeRatesClient(t *testing.T) {
 	if _, err := makeClient("", WithRatesURL(redirecting.URL)).Fetch(t.Context()); !errors.Is(err, ErrRatesClient) || crossOriginHit.Load() {
 		t.Errorf("cross-origin redirect = %v, hit other origin = %t", err, crossOriginHit.Load())
 	}
+
+	originURL, err := url.Parse("https://example.test/rates")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkRedirect := sameOriginRedirect(originURL)
+	nonASCIIReq, err := http.NewRequest(http.MethodGet, "https://\u017fample.test/rates", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkRedirect(nonASCIIReq, []*http.Request{nonASCIIReq}); err == nil {
+		t.Error("expected non-ASCII redirect host to be rejected")
+	}
 }
 
 func TestFileRatesStore(t *testing.T) {
@@ -171,7 +185,7 @@ func TestFileRatesStore(t *testing.T) {
 	if err := json.Unmarshal(contents, &cached); err != nil {
 		t.Fatal(err)
 	}
-	if len(cached["NL"]) != 2 || cached["NL"][0].EffectiveFrom != "2019-01-01T00:00:00Z" {
+	if len(cached["NL"]) != 2 || cached["NL"][0].EffectiveFrom != "2019-01-01" || cached["NL"][1].EffectiveFrom != "2010-01-01T00:00:00+01:00" {
 		t.Errorf("unexpected cache schema: %s", contents)
 	}
 	got, found, err := store.Load(t.Context())
@@ -442,5 +456,71 @@ func TestRatesDefaultsTimezonesAndFutureCacheRejection(t *testing.T) {
 	}
 	if got, err := rates3.GetRateForCountry(t.Context(), "NL"); err != nil || got != 21 || refreshed != 1 {
 		t.Fatalf("future-dated file cache = (%v, %v, refreshed=%d), want (21, nil, 1)", got, err, refreshed)
+	}
+
+	// Explicit RFC3339 UTC-midnight timestamps must compare exact instants in CET and EST,
+	// both before and after JSON file cache reload.
+	tsPath := filepath.Join(t.TempDir(), "rates-explicit-ts.json")
+	tsFeed, err := ParseRatesResponse([]byte(`{"items":{"NL":[{"effective_from":"2000-01-01T00:00:00Z","rates":{"standard":19}},{"effective_from":"2019-01-01T00:00:00Z","rates":{"standard":21}}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tsClock := time.Date(2019, 1, 1, 0, 30, 0, 0, cet) // 2018-12-31T23:30:00Z -> still before 2019-01-01T00:00:00Z
+	tsRates1, err := NewRates(
+		WithStoragePath(tsPath),
+		WithClock(func() time.Time { return tsClock }),
+		WithRatesClient(fetchRatesFunc(func(context.Context) (map[string][]Period, error) { return tsFeed, nil })),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := tsRates1.GetRateForCountry(t.Context(), "NL"); err != nil || got != 19 {
+		t.Fatalf("explicit UTC-midnight CET GetRateForCountry = (%v, %v), want 19", got, err)
+	}
+	if got, err := tsRates1.GetRateForCountryOnDate(t.Context(), "NL", time.Date(2019, 1, 1, 0, 30, 0, 0, cet)); err != nil || got != 19 {
+		t.Fatalf("explicit UTC-midnight CET GetRateForCountryOnDate = (%v, %v), want 19", got, err)
+	}
+	if got, err := tsRates1.GetRateForCountryOnDate(t.Context(), "NL", time.Date(2018, 12, 31, 23, 30, 0, 0, est)); err != nil || got != 21 {
+		t.Fatalf("explicit UTC-midnight EST GetRateForCountryOnDate = (%v, %v), want 21", got, err)
+	}
+	var tsReloadFetches int
+	tsRates2, err := NewRates(
+		WithStoragePath(tsPath),
+		WithClock(func() time.Time { return tsClock }),
+		WithRatesClient(fetchRatesFunc(func(context.Context) (map[string][]Period, error) {
+			tsReloadFetches++
+			return tsFeed, nil
+		})),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := tsRates2.GetRateForCountry(t.Context(), "NL"); err != nil || got != 19 || tsReloadFetches != 0 {
+		t.Fatalf("reloaded explicit UTC-midnight CET = (%v, %v, fetches=%d), want (19, nil, 0)", got, err, tsReloadFetches)
+	}
+	if got, err := tsRates2.GetRateForCountryOnDate(t.Context(), "NL", time.Date(2018, 12, 31, 23, 30, 0, 0, est)); err != nil || got != 21 {
+		t.Fatalf("reloaded explicit UTC-midnight EST = (%v, %v), want 21", got, err)
+	}
+
+	// Backward clock jump (> 5m) with interval <= 0 must invalidate in-memory freshness.
+	jumpNow := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	var jumpCalls int
+	jumpRates, err := NewRates(
+		WithRefreshInterval(-time.Second),
+		WithClock(func() time.Time { return jumpNow }),
+		WithRatesClient(fetchRatesFunc(func(context.Context) (map[string][]Period, error) {
+			jumpCalls++
+			return parsedFeed, nil
+		})),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := jumpRates.GetRateForCountry(t.Context(), "NL"); err != nil || jumpCalls != 1 {
+		t.Fatalf("initial jumpRates = (%v, calls=%d)", err, jumpCalls)
+	}
+	jumpNow = jumpNow.Add(-10 * time.Minute)
+	if _, err := jumpRates.GetRateForCountry(t.Context(), "NL"); err != nil || jumpCalls != 2 {
+		t.Fatalf("backward clock jump with interval<=0 = (%v, calls=%d), want calls=2", err, jumpCalls)
 	}
 }
