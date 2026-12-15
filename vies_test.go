@@ -38,7 +38,15 @@ func TestViesClientRequest(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewViesClient(WithViesEndpoint(server.URL), AllowInsecureViesHTTP())
+	viesClock := func() time.Time { return time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC) }
+	defaultClient, err := NewViesClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if DefaultViesTimeout != 10*time.Second || defaultClient.client.Timeout != 10*time.Second {
+		t.Fatalf("default VIES timeout = %v / %v, want 10s", DefaultViesTimeout, defaultClient.client.Timeout)
+	}
+	client, err := NewViesClient(WithViesEndpoint(server.URL), AllowInsecureViesHTTP(), WithViesClock(viesClock))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,26 +71,39 @@ func TestViesClientRequest(t *testing.T) {
 		t.Errorf("canceled CheckVAT = %t, %v", valid, err)
 	}
 
-	// Response for a different VAT number or missing countryCode/vatNumber with valid=true must fail closed.
-	mismatchPayloads := []string{
-		`<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>DE</v:countryCode><v:vatNumber>000000000</v:vatNumber><v:valid>true</v:valid></v:checkVatResponse>`,
-		`<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>NL</v:countryCode><v:vatNumber>000000000B00</v:vatNumber><v:valid>false</v:valid></v:checkVatResponse>`,
-		`<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:valid>true</v:valid></v:checkVatResponse>`,
+	// Response for a different VAT number, missing identifiers, missing namespace,
+	// Unicode whitespace/casefold, or missing/stale/future requestDate must fail closed.
+	rejectedPayloads := []struct {
+		name    string
+		payload string
+	}{
+		{"mismatch country", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>DE</v:countryCode><v:vatNumber>000000000</v:vatNumber><v:requestDate>2026-01-01</v:requestDate><v:valid>true</v:valid></v:checkVatResponse>`},
+		{"mismatch on false", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>NL</v:countryCode><v:vatNumber>000000000B00</v:vatNumber><v:requestDate>2026-01-01</v:requestDate><v:valid>false</v:valid></v:checkVatResponse>`},
+		{"missing identifiers", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:requestDate>2026-01-01</v:requestDate><v:valid>true</v:valid></v:checkVatResponse>`},
+		{"empty namespace response", `<checkVatResponse><countryCode>BE</countryCode><vatNumber>0000000000</vatNumber><requestDate>2026-01-01</requestDate><valid>true</valid></checkVatResponse>`},
+		{"empty namespace valid field", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>BE</v:countryCode><v:vatNumber>0000000000</v:vatNumber><v:requestDate>2026-01-01</v:requestDate><valid>true</valid></v:checkVatResponse>`},
+		{"unicode nbsp around valid", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>BE</v:countryCode><v:vatNumber>0000000000</v:vatNumber><v:requestDate>2026-01-01</v:requestDate><v:valid>` + "\u00a0true\u00a0" + `</v:valid></v:checkVatResponse>`},
+		{"unicode casefold country", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>` + "\u017fE" + `</v:countryCode><v:vatNumber>0000000000</v:vatNumber><v:requestDate>2026-01-01</v:requestDate><v:valid>true</v:valid></v:checkVatResponse>`},
+		{"missing requestDate", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>BE</v:countryCode><v:vatNumber>0000000000</v:vatNumber><v:valid>true</v:valid></v:checkVatResponse>`},
+		{"malformed requestDate", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>BE</v:countryCode><v:vatNumber>0000000000</v:vatNumber><v:requestDate>not-a-date</v:requestDate><v:valid>true</v:valid></v:checkVatResponse>`},
+		{"stale requestDate", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>BE</v:countryCode><v:vatNumber>0000000000</v:vatNumber><v:requestDate>2025-12-20</v:requestDate><v:valid>true</v:valid></v:checkVatResponse>`},
+		{"future requestDate", `<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:countryCode>BE</v:countryCode><v:vatNumber>0000000000</v:vatNumber><v:requestDate>2026-01-10</v:requestDate><v:valid>true</v:valid></v:checkVatResponse>`},
 	}
-	for i, payload := range mismatchPayloads {
-		ms := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			fmt.Fprint(w, soapEnvelope(soap11, payload))
-		}))
-		mc, err := NewViesClient(WithViesEndpoint(ms.URL), AllowInsecureViesHTTP())
-		if err != nil {
-			ms.Close()
-			t.Fatal(err)
-		}
-		valid, err := mc.CheckVAT(t.Context(), "BE", "0000000000")
-		ms.Close()
-		if valid || !errors.Is(err, ErrVies) {
-			t.Errorf("mismatch case %d: CheckVAT = (%t, %v), want (false, ErrVies)", i, valid, err)
-		}
+	for _, tc := range rejectedPayloads {
+		t.Run(tc.name, func(t *testing.T) {
+			ms := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprint(w, soapEnvelope(soap11, tc.payload))
+			}))
+			defer ms.Close()
+			mc, err := NewViesClient(WithViesEndpoint(ms.URL), AllowInsecureViesHTTP(), WithViesClock(viesClock))
+			if err != nil {
+				t.Fatal(err)
+			}
+			valid, err := mc.CheckVAT(t.Context(), "BE", "0000000000")
+			if valid || !errors.Is(err, ErrVies) {
+				t.Errorf("%s: CheckVAT = (%t, %v), want (false, ErrVies)", tc.name, valid, err)
+			}
+		})
 	}
 }
 
@@ -93,21 +114,24 @@ func TestParseViesSOAPResponse(t *testing.T) {
 	}{
 		{"empty", ""},
 		{"wrong namespace", soapEnvelope("urn:other", viesValidPayload)},
+		{"empty response namespace", body(`<checkVatResponse><valid>true</valid></checkVatResponse>`)},
+		{"empty field namespace", body(`<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><valid>true</valid></v:checkVatResponse>`)},
+		{"unicode nbsp valid", body(`<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:valid>` + "\u00a0true\u00a0" + `</v:valid></v:checkVatResponse>`)},
 		{"not SOAP", viesValidPayload},
-		{"missing valid", body("<checkVatResponse/>")},
+		{"missing valid", body(`<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"/>`)},
 		{"missing closing tag", strings.TrimSuffix(body(viesValidPayload), "</s:Envelope>")},
-		{"duplicate valid", body("<checkVatResponse><valid>false</valid><valid>true</valid></checkVatResponse>")},
-		{"nested valid", body("<checkVatResponse><wrapper><valid>true</valid></wrapper></checkVatResponse>")},
-		{"nested within valid", body("<checkVatResponse><valid>tr<child/>ue</valid></checkVatResponse>")},
-		{"wrong valid namespace", body("<checkVatResponse><valid xmlns='urn:other'>true</valid></checkVatResponse>")},
-		{"invalid boolean", body("<checkVatResponse><valid>1</valid></checkVatResponse>")},
-		{"uppercase boolean", body("<checkVatResponse><valid>TRUE</valid></checkVatResponse>")},
+		{"duplicate valid", body(`<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:valid>false</v:valid><v:valid>true</v:valid></v:checkVatResponse>`)},
+		{"nested valid", body(`<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:wrapper><v:valid>true</v:valid></v:wrapper></v:checkVatResponse>`)},
+		{"nested within valid", body(`<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:valid>tr<child/>ue</v:valid></v:checkVatResponse>`)},
+		{"wrong valid namespace", body(`<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><valid xmlns="urn:other">true</valid></v:checkVatResponse>`)},
+		{"invalid boolean", body(`<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:valid>1</v:valid></v:checkVatResponse>`)},
+		{"uppercase boolean", body(`<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:valid>TRUE</v:valid></v:checkVatResponse>`)},
 		{"multiple roots", body(viesValidPayload) + body(viesValidPayload)},
 		{"fault with valid reply", body("<s:Fault/>" + viesValidPayload)},
 		{"DTD", `<!DOCTYPE Envelope [<!ENTITY x "true">]>` + body(viesValidPayload)},
 		{"entity", `<!ENTITY x "true">` + body(viesValidPayload)},
-		{"undefined entity", body("<checkVatResponse><valid>&x;</valid></checkVatResponse>")},
-		{"depth", body("<checkVatResponse><valid>true</valid>" + strings.Repeat("<a>", 32) + strings.Repeat("</a>", 32) + "</checkVatResponse>")},
+		{"undefined entity", body(`<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:valid>&x;</v:valid></v:checkVatResponse>`)},
+		{"depth", body(`<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:valid>true</v:valid>` + strings.Repeat("<a>", 32) + strings.Repeat("</a>", 32) + `</v:checkVatResponse>`)},
 		{"token count", body(viesValidPayload + strings.Repeat("<!--a-->", 4096))},
 		{"excess bytes", body(viesValidPayload) + strings.Repeat(" ", int(DefaultViesMaxResponseBytes))},
 	}
@@ -119,7 +143,7 @@ func TestParseViesSOAPResponse(t *testing.T) {
 			}
 		})
 	}
-	if info, err := ParseViesSOAPResponse([]byte(body("<checkVatResponse><valid>false</valid></checkVatResponse>"))); info.Valid || err != nil {
+	if info, err := ParseViesSOAPResponse([]byte(body(`<v:checkVatResponse xmlns:v="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><v:valid>false</v:valid></v:checkVatResponse>`))); info.Valid || err != nil {
 		t.Errorf("explicit false parse = %+v, %v", info, err)
 	}
 }

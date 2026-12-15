@@ -94,7 +94,7 @@ func NewGeolocator(service string, options ...GeolocatorOption) (*Geolocator, er
 	if cfg.service != nil {
 		return &Geolocator{service: cfg.service}, nil
 	}
-	base, client, err := cfg.http.build(boundedRedirect)
+	base, client, err := cfg.http.build(nil)
 	if err != nil {
 		return nil, err
 	}

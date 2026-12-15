@@ -115,6 +115,20 @@ func TestIbericodeRatesClient(t *testing.T) {
 	if _, err := makeClient("", WithRatesURL(tls.URL), WithRatesHTTPClient(tls.Client())).Fetch(t.Context()); !errors.Is(err, ErrRatesClient) || downgrade.Load() {
 		t.Errorf("downgrade result: %v, reached HTTP destination = %t", err, downgrade.Load())
 	}
+
+	var crossOriginHit atomic.Bool
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		crossOriginHit.Store(true)
+		fmt.Fprint(w, syntheticRatesFeed)
+	}))
+	defer other.Close()
+	redirecting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/rates", http.StatusFound)
+	}))
+	defer redirecting.Close()
+	if _, err := makeClient("", WithRatesURL(redirecting.URL)).Fetch(t.Context()); !errors.Is(err, ErrRatesClient) || crossOriginHit.Load() {
+		t.Errorf("cross-origin redirect = %v, hit other origin = %t", err, crossOriginHit.Load())
+	}
 }
 
 func TestFileRatesStore(t *testing.T) {
@@ -350,5 +364,83 @@ func TestRatesInMemoryRefreshAfterInterval(t *testing.T) {
 	got, err = rates.GetRateForCountry(t.Context(), "NL")
 	if err != nil || got != 22.0 || calls != 3 {
 		t.Fatalf("refreshed = (%v, %v, calls=%d), want (22, nil, 3)", got, err, calls)
+	}
+}
+
+func TestRatesDefaultsTimezonesAndFutureCacheRejection(t *testing.T) {
+	defaultRates, err := NewRates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if DefaultRatesRefreshInterval != 12*time.Hour || defaultRates.interval != 12*time.Hour {
+		t.Fatalf("default refresh interval = %v / %v, want 12h", DefaultRatesRefreshInterval, defaultRates.interval)
+	}
+
+	// Non-UTC timezone boundaries for date-only feed entries across initial load and cache reload.
+	cet := time.FixedZone("CET", 1*3600)
+	est := time.FixedZone("EST", -5*3600)
+	cachePath := filepath.Join(t.TempDir(), "rates-tz.json")
+	parsedFeed, err := ParseRatesResponse([]byte(`{"items":{"NL":[{"effective_from":"2000-01-01","rates":{"standard":19,"reduced":6}},{"effective_from":"2019-01-01","rates":{"standard":21,"reduced":9}}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clockNow := time.Date(2019, 1, 1, 0, 30, 0, 0, cet)
+	rates1, err := NewRates(
+		WithStoragePath(cachePath),
+		WithClock(func() time.Time { return clockNow }),
+		WithRatesClient(fetchRatesFunc(func(context.Context) (map[string][]Period, error) { return parsedFeed, nil })),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := rates1.GetRateForCountry(t.Context(), "NL"); err != nil || got != 21 {
+		t.Fatalf("CET GetRateForCountry on 2019-01-01 = (%v, %v), want 21", got, err)
+	}
+	if got, err := rates1.GetRateForCountryOnDate(t.Context(), "NL", time.Date(2019, 1, 1, 0, 0, 0, 0, cet)); err != nil || got != 21 {
+		t.Fatalf("CET GetRateForCountryOnDate on 2019-01-01 = (%v, %v), want 21", got, err)
+	}
+	if got, err := rates1.GetRateForCountryOnDate(t.Context(), "NL", time.Date(2018, 12, 31, 23, 0, 0, 0, est)); err != nil || got != 19 {
+		t.Fatalf("EST GetRateForCountryOnDate on 2018-12-31 = (%v, %v), want 19", got, err)
+	}
+
+	// Reload from persisted JSON cache and verify identical CET/EST boundary behavior.
+	var reloadFetches int
+	rates2, err := NewRates(
+		WithStoragePath(cachePath),
+		WithClock(func() time.Time { return clockNow.Add(time.Minute) }),
+		WithRatesClient(fetchRatesFunc(func(context.Context) (map[string][]Period, error) {
+			reloadFetches++
+			return parsedFeed, nil
+		})),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := rates2.GetRateForCountry(t.Context(), "NL"); err != nil || got != 21 || reloadFetches != 0 {
+		t.Fatalf("reloaded CET GetRateForCountry = (%v, %v, fetches=%d), want (21, nil, 0)", got, err, reloadFetches)
+	}
+	if got, err := rates2.GetRateForCountryOnDate(t.Context(), "NL", time.Date(2018, 12, 31, 23, 0, 0, 0, est)); err != nil || got != 19 {
+		t.Fatalf("reloaded EST GetRateForCountryOnDate = (%v, %v), want 19", got, err)
+	}
+
+	// Future-dated cache file mtime (years ahead) must NOT suppress refresh.
+	futureTime := clockNow.Add(365 * 24 * time.Hour)
+	if err := os.Chtimes(cachePath, futureTime, futureTime); err != nil {
+		t.Fatal(err)
+	}
+	var refreshed int
+	rates3, err := NewRates(
+		WithStoragePath(cachePath),
+		WithClock(func() time.Time { return clockNow }),
+		WithRatesClient(fetchRatesFunc(func(context.Context) (map[string][]Period, error) {
+			refreshed++
+			return parsedFeed, nil
+		})),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := rates3.GetRateForCountry(t.Context(), "NL"); err != nil || got != 21 || refreshed != 1 {
+		t.Fatalf("future-dated file cache = (%v, %v, refreshed=%d), want (21, nil, 1)", got, err, refreshed)
 	}
 }

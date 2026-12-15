@@ -20,7 +20,7 @@ text = "laravelvat.NewRule integrates with validation.For and rule.Field, suppor
 
 [[feature]]
 title = "Countries, IP geolocation, and reverse charge"
-text = "Ships all 250 ISO-3166-1 alpha-2 country names plus XI, the 34 EU VAT territory codes, EU B2B reverse-charge evaluation, and ip2c.org / ip2country.info clients."
+text = "Ships all 250 ISO-3166-1 alpha-2 country names including XI, the upstream 34-entry EU VAT territory list, EU B2B reverse-charge evaluation, and ip2c.org / ip2country.info clients."
 
 [[feature]]
 title = "Verified against 234 PHP fixtures"
@@ -34,7 +34,8 @@ code = '''
 fmt.Println(vat.ValidateVATNumberFormat("NL000000000B00"))
 fmt.Println(vat.IsCountryCodeInEU("NL"))
 
-decision, err := vat.EvaluateReverseCharge("NL", "BE", true)
+// Unverified EU buyer: destination VAT applies until VIES verifies a matching VAT number.
+decision, err := vat.EvaluateReverseCharge("NL", "BE", false)
 if err != nil {
 	return err
 }

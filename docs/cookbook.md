@@ -50,11 +50,18 @@ func quoteTaxRate(
 ) (vat.ReverseChargeDecision, float64, error) {
 	verified := false
 	if customerVAT != "" {
-		ok, err := validator.ValidateVATNumber(ctx, customerVAT)
-		if err != nil {
-			return vat.ReverseChargeDecision{}, 0, err
+		vatPrefix, _, ok := vat.SplitVATNumber(customerVAT)
+		expectedPrefix := customerCountry
+		if customerCountry == "GR" {
+			expectedPrefix = "EL"
 		}
-		verified = ok
+		if ok && vatPrefix == expectedPrefix {
+			valid, err := validator.ValidateVATNumber(ctx, customerVAT)
+			if err != nil {
+				return vat.ReverseChargeDecision{}, 0, err
+			}
+			verified = valid
+		}
 	}
 
 	decision, err := vat.EvaluateReverseCharge(merchantCountry, customerCountry, verified)
@@ -73,7 +80,7 @@ func quoteTaxRate(
 }
 ```
 
-**How it works and pitfalls:** Never pass `verified = true` from `ValidateVATNumberFormat` alone. Format checks only verify syntax; `EvaluateReverseCharge` expects `customerVATVerified` to reflect a completed VIES verification. If VIES returns an error (`errors.Is(err, vat.ErrViesServiceUnavailable)`), abort or retry the quote instead of assuming reverse charge applies.
+**How it works and pitfalls:** Establish `customerCountry` from your application's place-of-supply rules (billing address, shipping destination, or evidence rules for digital services) and verify that `customerVAT`'s prefix matches `customerCountry` (mapping ISO `GR` to Greece's `EL` VAT prefix) before treating VIES verification as proof for that customer. Never pass `verified = true` from `ValidateVATNumberFormat` alone. Note also that `EvaluateReverseCharge` uses the upstream 34-entry EU territory list, where Northern Ireland (`XI`) is treated as EU for goods under the Windsor Framework; cross-border services involving Northern Ireland follow UK rules instead. If VIES returns an error (`errors.Is(err, vat.ErrViesServiceUnavailable)`), abort or retry the quote instead of assuming reverse charge applies.
 
 ## Look up historical and reduced VAT rates with an application-owned file cache
 
@@ -134,4 +141,4 @@ func testViesWithMockServer(ctx context.Context, soapBody string) (bool, error) 
 }
 ```
 
-**How it works and pitfalls:** Your mock SOAP reply must include matching `<countryCode>NL</countryCode>` and `<vatNumber>000000000B00</vatNumber>` elements whenever `<valid>true</valid>` is returned; `ViesClient.GetInfo` rejects mismatched or omitted identifiers on positive replies. To test transient outages, return a SOAP `<Fault>` with `<faultstring>MS_UNAVAILABLE</faultstring>` and assert `errors.Is(err, vat.ErrViesServiceUnavailable)`.
+**How it works and pitfalls:** Your mock SOAP reply must include the VIES XML namespace (`urn:ec.europa.eu:taxud:vies:services:checkVat:types`), matching `<countryCode>NL</countryCode>` and `<vatNumber>000000000B00</vatNumber>` elements, and a current `<requestDate>` (within 48 hours of the client clock by default) whenever `<valid>true</valid>` is returned. To test transient outages, return a SOAP `<Fault>` with `<faultstring>MS_UNAVAILABLE</faultstring>` and assert `errors.Is(err, vat.ErrViesServiceUnavailable)`.

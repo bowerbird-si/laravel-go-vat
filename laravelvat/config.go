@@ -135,6 +135,9 @@ func (c Config) buildViesClient() (*vat.ViesClient, error) {
 	if c.AllowInsecureViesHTTP {
 		options = append(options, vat.AllowInsecureViesHTTP())
 	}
+	if c.Clock != nil {
+		options = append(options, vat.WithViesClock(c.Clock))
+	}
 	return vat.NewViesClient(options...)
 }
 

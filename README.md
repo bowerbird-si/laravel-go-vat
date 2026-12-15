@@ -55,8 +55,8 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 
 - **Read-only country registry (`countries.immutable`):** `vat.Countries` exposes read-only lookup and iteration methods that return copies rather than PHP's `ArrayAccess` mutators that throw at runtime.
 - **Strict full-string VAT patterns (`validator.vat_format_trailing_newline`):** `ValidateVATNumberFormat` anchors every pattern to the exact start and end of input and rejects trailing newlines and control characters.
-- **Pre-request IP validation (`geolocation.ip_validation`):** `Geolocator.LocateIPAddress` validates inputs with `netip.ParseAddr` (rejecting zone IDs and non-IP strings) before building outbound URLs, returning an empty string without sending a network request.
-- **Direct SOAP 1.1 requests:** `ViesClient` posts a static SOAP 1.1 XML envelope directly to the EC VIES endpoint with strict bounded XML parsing instead of fetching and disk-caching `checkVatService.wsdl` at runtime.
+- **Pre-request IP validation and transport errors (`geolocation.ip_validation`):** `Geolocator.LocateIPAddress` validates inputs with `netip.ParseAddr` (rejecting zone IDs and non-IP strings) before building outbound URLs, enforces same-origin redirects, validates returned 2-letter uppercase country codes, and returns explicit Go errors on transport, cancellation, or response-size failures.
+- **Direct SOAP 1.1 requests with strict verification:** `ViesClient` posts a static SOAP 1.1 XML envelope directly to the EC VIES endpoint instead of fetching and disk-caching `checkVatService.wsdl` at runtime, requires the VIES XML namespace and ASCII-only boolean/identifier normalization, verifies `<countryCode>` and `<vatNumber>` match the requested VAT number, and checks `<requestDate>` freshness on positive replies.
 
 ## Installation and configuration
 
@@ -77,7 +77,7 @@ See [Getting started](docs/getting-started.md) and [Configuration](docs/configur
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-48 tests · 234 PHP fixtures · 6 fuzz targets (counted by `kit readme`)
+52 tests · 234 PHP fixtures · 7 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

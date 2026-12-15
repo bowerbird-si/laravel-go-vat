@@ -310,7 +310,7 @@ func TestPackageWithLocalServices(t *testing.T) {
 		if err != nil || !strings.Contains(string(body), "000000000B00") {
 			t.Errorf("VIES request: %q, %v", body, err)
 		}
-		io.WriteString(w, `<Envelope xmlns="http://schemas.xmlsoap.org/soap/envelope/"><Body><checkVatResponse xmlns="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><countryCode>NL</countryCode><vatNumber>000000000B00</vatNumber><valid>true</valid></checkVatResponse></Body></Envelope>`)
+		io.WriteString(w, `<Envelope xmlns="http://schemas.xmlsoap.org/soap/envelope/"><Body><checkVatResponse xmlns="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><countryCode>NL</countryCode><vatNumber>000000000B00</vatNumber><requestDate>2026-01-01</requestDate><valid>true</valid></checkVatResponse></Body></Envelope>`)
 	})
 	mux.HandleFunc("GET /rates", func(w http.ResponseWriter, r *http.Request) {
 		rateCalls.Add(1)
@@ -527,6 +527,88 @@ func validationFailure(t *testing.T, err error) *validation.Failure {
 }
 
 type registerFunc func(*laravel.Registrar) error
+
+func TestCacheStorePreDecodeLimitPrefixAndFutureRejection(t *testing.T) {
+	// Pre-decode byte limit: oversized invalid JSON is rejected as a miss without error.
+	mem := cache.NewMemoryStore()
+	store := mustStore(t, WithCacheStore(mem, "pfx_"), WithCacheKey("vat:rates"), WithMaxCacheBytes(32))
+	if err := mem.Put(t.Context(), "pfx_vat:rates", []byte(strings.Repeat("{", 64)), time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	requireCacheMiss(t, t.Context(), store)
+
+	// Prefix scoping inside a booted Laravel app with custom CACHE_PREFIX.
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	var fetches int
+	ctx := bootApp(t, map[string]string{"CACHE_PREFIX": "scoped_vat_"}, New(func(cfg *Config) {
+		cfg.Clock = func() time.Time { return now }
+		cfg.RatesClient = fakeRates(func(context.Context) (map[string][]vat.Period, error) {
+			fetches++
+			return snapshot(now).Periods, nil
+		})
+	}))
+	if rate, err := GetRateForCountry(ctx, "NL"); err != nil || rate != 21 || fetches != 1 {
+		t.Fatalf("scoped GetRateForCountry = (%v, %v, fetches=%d)", rate, err, fetches)
+	}
+	// Verify the raw key is stored under the configured CACHE_PREFIX, not unprefixed.
+	rawStore := cache.From(ctx).Store()
+	if unprefixed, err := rawStore.Get(ctx, "vat:rates"); err != nil || unprefixed != nil {
+		t.Fatalf("expected unprefixed key to be empty, got %q, %v", unprefixed, err)
+	}
+	if prefixed, err := rawStore.Get(ctx, "scoped_vat_vat:rates"); err != nil || len(prefixed) == 0 {
+		t.Fatalf("expected prefixed key to be populated, got len=%d, %v", len(prefixed), err)
+	}
+
+	// Future-dated cached snapshot (years ahead) must NOT suppress refresh.
+	futureStore := mustStore(t, WithCacheStore(cache.NewMemoryStore(), "fut_"), WithCacheKey("vat:rates"))
+	if err := futureStore.Save(t.Context(), snapshot(now.Add(365*24*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	var refreshed int
+	rates, err := vat.NewRates(
+		vat.WithRatesStore(futureStore),
+		vat.WithRefreshInterval(12*time.Hour),
+		vat.WithClock(func() time.Time { return now }),
+		vat.WithRatesClient(fakeRates(func(context.Context) (map[string][]vat.Period, error) {
+			refreshed++
+			return snapshot(now).Periods, nil
+		})),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rate, err := rates.GetRateForCountry(t.Context(), "NL"); err != nil || rate != 21 || refreshed != 1 {
+		t.Fatalf("future-dated cache snapshot = (%v, %v, refreshed=%d), want (21, nil, 1)", rate, err, refreshed)
+	}
+}
+
+func TestRuleRejectsUnqualifiedAndStaleViesSOAP(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name, body string
+	}{
+		{"empty namespace", `<Envelope xmlns="http://schemas.xmlsoap.org/soap/envelope/"><Body><checkVatResponse><countryCode>NL</countryCode><vatNumber>000000000B00</vatNumber><requestDate>2026-01-01</requestDate><valid>true</valid></checkVatResponse></Body></Envelope>`},
+		{"stale requestDate", `<Envelope xmlns="http://schemas.xmlsoap.org/soap/envelope/"><Body><checkVatResponse xmlns="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><countryCode>NL</countryCode><vatNumber>000000000B00</vatNumber><requestDate>2025-12-01</requestDate><valid>true</valid></checkVatResponse></Body></Envelope>`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+			client, err := vat.NewViesClient(
+				vat.WithViesEndpoint(srv.URL),
+				vat.AllowInsecureViesHTTP(),
+				vat.WithViesClock(func() time.Time { return now }),
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := mustRule(t, WithViesClient(client))
+			validationFailure(t, r.Validate(t.Context(), validation.Field{Value: "NL000000000B00"}))
+		})
+	}
+}
 
 func (f registerFunc) Register(app *laravel.Registrar) error { return f(app) }
 

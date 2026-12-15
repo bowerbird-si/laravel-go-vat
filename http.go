@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -35,21 +36,48 @@ func (cfg httpConfig) build(redirect func(*http.Request, []*http.Request) error)
 		client = *cfg.client
 	}
 	client.Timeout = cfg.timeout
-	client.CheckRedirect = redirect
+	if redirect != nil {
+		client.CheckRedirect = redirect
+	} else {
+		client.CheckRedirect = sameOriginRedirect(endpoint)
+	}
 	return endpoint, &client, nil
 }
 
-func boundedRedirect(req *http.Request, via []*http.Request) error {
-	if len(via) > 3 {
-		return errors.New("redirect limit exceeded")
+func sameOriginRedirect(origin *url.URL) func(*http.Request, []*http.Request) error {
+	originScheme := strings.ToLower(origin.Scheme)
+	originHost := strings.ToLower(origin.Hostname())
+	originPort := effectivePort(originScheme, origin.Port())
+
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) > 3 {
+			return errors.New("redirect limit exceeded")
+		}
+		if req.URL == nil || req.URL.User != nil {
+			return errors.New("invalid redirect destination")
+		}
+		scheme := strings.ToLower(req.URL.Scheme)
+		host := strings.ToLower(req.URL.Hostname())
+		port := effectivePort(scheme, req.URL.Port())
+		if scheme != originScheme || host != originHost || port != originPort {
+			return errors.New("cross-origin redirect rejected")
+		}
+		return nil
 	}
-	if req.URL.User != nil || (req.URL.Scheme != "https" && req.URL.Scheme != "http") {
-		return errors.New("invalid redirect destination")
+}
+
+func effectivePort(scheme, port string) string {
+	if port != "" {
+		return port
 	}
-	if via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme != "https" {
-		return errors.New("HTTPS downgrade rejected")
+	switch scheme {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	default:
+		return ""
 	}
-	return nil
 }
 
 func readBounded(r io.Reader, maxBytes int64) ([]byte, error) {
@@ -58,4 +86,40 @@ func readBounded(r io.Reader, maxBytes int64) ([]byte, error) {
 		return nil, ErrResponseTooLarge
 	}
 	return data, err
+}
+
+func trimASCII(s string) string {
+	start := 0
+	for start < len(s) && isASCIIWhitespace(s[start]) {
+		start++
+	}
+	end := len(s)
+	for end > start && isASCIIWhitespace(s[end-1]) {
+		end--
+	}
+	return s[start:end]
+}
+
+func isASCIIWhitespace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
+}
+
+func asciiUpper(s string) string {
+	var b strings.Builder
+	for i := range len(s) {
+		c := s[i]
+		if c >= 'a' && c <= 'z' {
+			if b.Len() == 0 {
+				b.Grow(len(s))
+				b.WriteString(s[:i])
+			}
+			b.WriteByte(c - ('a' - 'A'))
+		} else if b.Len() > 0 {
+			b.WriteByte(c)
+		}
+	}
+	if b.Len() == 0 {
+		return s
+	}
+	return b.String()
 }

@@ -24,6 +24,8 @@ const (
 	// DefaultRatesRefreshInterval is the default cache freshness period.
 	// PHP equivalent: the refresh interval in Rates::__construct.
 	DefaultRatesRefreshInterval = 12 * time.Hour
+
+	maxCacheFutureSkew = 5 * time.Minute
 )
 
 // Period contains rate levels effective starting at a given instant.
@@ -159,11 +161,31 @@ func (r *Rates) GetRateForCountryOnDate(ctx context.Context, countryCode string,
 		return 0, ErrInvalidCountryCode
 	}
 	for _, period := range history {
-		if !date.Before(period.EffectiveFrom) {
+		if dateAtOrAfter(date, period.EffectiveFrom) {
 			return period.GetRate(rateLevel)
 		}
 	}
 	return 0, ErrNoRateForDate
+}
+
+func isUTCMidnight(t time.Time) bool {
+	_, offset := t.Zone()
+	return offset == 0 && t.Hour() == 0 && t.Minute() == 0 && t.Second() == 0 && t.Nanosecond() == 0
+}
+
+func dateAtOrAfter(date, effectiveFrom time.Time) bool {
+	if isUTCMidnight(effectiveFrom) {
+		y, m, d := date.Date()
+		effY, effM, effD := effectiveFrom.UTC().Date()
+		if y != effY {
+			return y > effY
+		}
+		if m != effM {
+			return m > effM
+		}
+		return d >= effD
+	}
+	return !date.Before(effectiveFrom)
 }
 
 func (r *Rates) isFreshLocked(now time.Time) bool {
@@ -173,7 +195,8 @@ func (r *Rates) isFreshLocked(now time.Time) bool {
 	if r.interval <= 0 {
 		return true
 	}
-	return now.Sub(r.loadedAt) < r.interval
+	age := now.Sub(r.loadedAt)
+	return age >= -maxCacheFutureSkew && age < r.interval
 }
 
 func (r *Rates) load(ctx context.Context) (map[string][]Period, error) {
@@ -226,13 +249,17 @@ func (r *Rates) loadAndPublish(ctx context.Context, existing map[string][]Period
 	}()
 
 	var stale RatesSnapshot
+	now := r.clock()
 	if r.store != nil {
 		if snap, found, err := r.store.Load(ctx); err == nil && found && snap.Periods != nil {
-			if r.interval > 0 && r.clock().Sub(snap.UpdatedAt) < r.interval {
-				updatedAt = snap.UpdatedAt
-				return sortedPeriods(snap.Periods), nil
+			if !snap.UpdatedAt.IsZero() && !snap.UpdatedAt.After(now.Add(maxCacheFutureSkew)) {
+				age := now.Sub(snap.UpdatedAt)
+				if r.interval > 0 && age >= -maxCacheFutureSkew && age < r.interval {
+					updatedAt = snap.UpdatedAt
+					return sortedPeriods(snap.Periods), nil
+				}
+				stale = snap
 			}
-			stale = snap
 		}
 	}
 	fetched, err := r.client.Fetch(ctx)

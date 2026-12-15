@@ -15,7 +15,7 @@ When `laravelvat.New(configure...)` registers with a Laravel for Go application,
 | `VAT_VIES_MAX_RESPONSE_BYTES` | `ViesMaxResponseBytes` | `262144` (256 KiB) | Positive byte limit below `math.MaxInt64` |
 | `VAT_RATES_URL` | `RatesURL` | Ibericode rates JSON URL | Must use `https://` unless `AllowInsecureRatesHTTP` is set in Go |
 | `VAT_RATES_TIMEOUT` | `RatesTimeout` | `10s` | Positive seconds or Go duration, at most `5m` |
-| `VAT_RATES_MAX_RESPONSE_BYTES` | `RatesMaxResponseBytes` | `4194304` (4 MiB) | Applies to both remote feed responses and cache payloads |
+| `VAT_RATES_MAX_RESPONSE_BYTES` | `RatesMaxResponseBytes` | `4194304` (4 MiB) | Applies to remote feed responses and `CacheRatesStore`; `FileRatesStore` uses the 4 MiB default |
 | `VAT_RATES_REFRESH_INTERVAL` | `RatesRefreshInterval` | `12h` | Positive seconds or Go duration |
 | `VAT_RATES_STORAGE_PATH` | `RatesStoragePath` | `""` | Set to an application-owned file path to use `FileRatesStore` instead of Laravel's cache |
 | `VAT_RATES_USE_CACHE` | `UseCacheRatesStore` | `true` | Uses Laravel's cache when `RatesStore` and `RatesStoragePath` are unset |

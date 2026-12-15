@@ -24,11 +24,18 @@ func quoteTaxRate(
 ) (vat.ReverseChargeDecision, float64, error) {
 	verified := false
 	if customerVAT != "" {
-		ok, err := validator.ValidateVATNumber(ctx, customerVAT)
-		if err != nil {
-			return vat.ReverseChargeDecision{}, 0, err
+		vatPrefix, _, ok := vat.SplitVATNumber(customerVAT)
+		expectedPrefix := customerCountry
+		if customerCountry == "GR" {
+			expectedPrefix = "EL"
 		}
-		verified = ok
+		if ok && vatPrefix == expectedPrefix {
+			valid, err := validator.ValidateVATNumber(ctx, customerVAT)
+			if err != nil {
+				return vat.ReverseChargeDecision{}, 0, err
+			}
+			verified = valid
+		}
 	}
 
 	decision, err := vat.EvaluateReverseCharge(merchantCountry, customerCountry, verified)
@@ -118,7 +125,7 @@ func TestCookbookRecipes(t *testing.T) {
 	})
 
 	t.Run("mocked VIES valid and outage", func(t *testing.T) {
-		validSOAP := `<?xml version="1.0" encoding="UTF-8"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><checkVatResponse xmlns="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><countryCode>NL</countryCode><vatNumber>000000000B00</vatNumber><valid>true</valid></checkVatResponse></soap:Body></soap:Envelope>`
+		validSOAP := `<?xml version="1.0" encoding="UTF-8"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><checkVatResponse xmlns="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><countryCode>NL</countryCode><vatNumber>000000000B00</vatNumber><requestDate>` + time.Now().UTC().Format("2006-01-02") + `</requestDate><valid>true</valid></checkVatResponse></soap:Body></soap:Envelope>`
 		ok, err := testViesWithMockServer(ctx, validSOAP)
 		if err != nil || !ok {
 			t.Fatalf("valid SOAP = (%v, %v), want (true, nil)", ok, err)

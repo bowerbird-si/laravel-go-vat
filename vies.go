@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +22,11 @@ const (
 	DefaultViesTimeout = 10 * time.Second
 	// DefaultViesMaxResponseBytes is the default VIES response byte limit.
 	DefaultViesMaxResponseBytes int64 = 256 * 1024
+	// DefaultViesMaxRequestDateSkew is the maximum allowed difference between a positive
+	// VIES response's requestDate and the client clock.
+	DefaultViesMaxRequestDateSkew = 48 * time.Hour
+	// MaxViesRequestDateSkew is the upper bound for WithViesMaxRequestDateSkew.
+	MaxViesRequestDateSkew = 7 * 24 * time.Hour
 	// MaxTimeout is the largest supported HTTP timeout for the package's clients.
 	MaxTimeout = 5 * time.Minute
 
@@ -27,6 +34,8 @@ const (
 	soap12        = "http://www.w3.org/2003/05/soap-envelope"
 	viesNamespace = "urn:ec.europa.eu:taxud:vies:services:checkVat:types"
 )
+
+var viesDatePattern = regexp.MustCompile(`\A([0-9]{4}-[0-9]{2}-[0-9]{2})(Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?\z`)
 
 // ViesInfo holds the result of a VIES registration lookup.
 // PHP equivalent: the object returned by Vies\Client::getInfo.
@@ -48,57 +57,92 @@ type ViesInfo struct {
 // ViesClient verifies VAT registrations using SOAP. PHP equivalent: Vies\Client.
 // Use NewViesClient to construct it.
 type ViesClient struct {
-	endpoint string
-	client   *http.Client
-	maxBytes int64
+	endpoint           string
+	client             *http.Client
+	maxBytes           int64
+	clock              func() time.Time
+	maxRequestDateSkew time.Duration
+}
+
+type viesConfig struct {
+	http               httpConfig
+	clock              func() time.Time
+	maxRequestDateSkew time.Duration
 }
 
 // ViesOption configures a ViesClient.
-type ViesOption func(*httpConfig)
+type ViesOption func(*viesConfig)
 
 // WithViesEndpoint overrides the VIES SOAP endpoint.
 func WithViesEndpoint(rawURL string) ViesOption {
-	return func(cfg *httpConfig) { cfg.endpoint = rawURL }
+	return func(cfg *viesConfig) { cfg.http.endpoint = rawURL }
 }
 
 // AllowInsecureViesHTTP allows a configured plain HTTP endpoint.
 func AllowInsecureViesHTTP() ViesOption {
-	return func(cfg *httpConfig) { cfg.allowHTTP = true }
+	return func(cfg *viesConfig) { cfg.http.allowHTTP = true }
 }
 
 // WithViesTimeout sets the total request timeout.
 // PHP equivalent: the timeout parameter of Vies\Client::__construct.
 func WithViesTimeout(d time.Duration) ViesOption {
-	return func(cfg *httpConfig) { cfg.timeout = d }
+	return func(cfg *viesConfig) { cfg.http.timeout = d }
 }
 
 // WithViesMaxResponseBytes sets the response byte limit.
 func WithViesMaxResponseBytes(n int64) ViesOption {
-	return func(cfg *httpConfig) { cfg.maxBytes = n }
+	return func(cfg *viesConfig) { cfg.http.maxBytes = n }
 }
 
 // WithViesHTTPClient uses a copy of client with the configured timeout and VIES redirect policy.
 func WithViesHTTPClient(client *http.Client) ViesOption {
-	return func(cfg *httpConfig) { cfg.client = client }
+	return func(cfg *viesConfig) { cfg.http.client = client }
+}
+
+// WithViesClock sets the clock used to validate VIES requestDate freshness on positive verdicts.
+func WithViesClock(now func() time.Time) ViesOption {
+	return func(cfg *viesConfig) { cfg.clock = now }
+}
+
+// WithViesMaxRequestDateSkew sets the maximum allowed difference between a positive
+// VIES response's requestDate and the client clock (default 48h, max 7d).
+func WithViesMaxRequestDateSkew(d time.Duration) ViesOption {
+	return func(cfg *viesConfig) { cfg.maxRequestDateSkew = d }
 }
 
 // NewViesClient configures a SOAP client that refuses redirects.
 // PHP equivalent: Vies\Client::__construct.
 func NewViesClient(options ...ViesOption) (*ViesClient, error) {
-	cfg := httpConfig{endpoint: DefaultViesEndpoint, timeout: DefaultViesTimeout, maxBytes: DefaultViesMaxResponseBytes}
+	cfg := viesConfig{
+		http:               httpConfig{endpoint: DefaultViesEndpoint, timeout: DefaultViesTimeout, maxBytes: DefaultViesMaxResponseBytes},
+		clock:              time.Now,
+		maxRequestDateSkew: DefaultViesMaxRequestDateSkew,
+	}
 	for _, opt := range options {
 		if opt != nil {
 			opt(&cfg)
 		}
 	}
-	endpoint, client, err := cfg.build(func(*http.Request, []*http.Request) error {
+	if cfg.clock == nil {
+		return nil, fmt.Errorf("%w: VIES clock must not be nil", ErrInvalidConfig)
+	}
+	if cfg.maxRequestDateSkew <= 0 || cfg.maxRequestDateSkew > MaxViesRequestDateSkew {
+		return nil, fmt.Errorf("%w: VIES request date skew must be positive and at most %s", ErrInvalidConfig, MaxViesRequestDateSkew)
+	}
+	endpoint, client, err := cfg.http.build(func(*http.Request, []*http.Request) error {
 		// Keep the original reply available for status and SOAP fault handling.
 		return http.ErrUseLastResponse
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &ViesClient{endpoint: endpoint.String(), client: client, maxBytes: cfg.maxBytes}, nil
+	return &ViesClient{
+		endpoint:           endpoint.String(),
+		client:             client,
+		maxBytes:           cfg.http.maxBytes,
+		clock:              cfg.clock,
+		maxRequestDateSkew: cfg.maxRequestDateSkew,
+	}, nil
 }
 
 var defaultViesClient = sync.OnceValue(func() *ViesClient {
@@ -191,13 +235,16 @@ func (c *ViesClient) GetInfo(ctx context.Context, countryCode, vatNumber string)
 	if !viesResponseMatches(info, countryCode, vatNumber) {
 		return ViesInfo{}, &ViesError{StatusCode: status, Message: "VIES response VAT identifier mismatch"}
 	}
+	if info.Valid && !viesRequestDateValid(info.RequestDate, c.clock(), c.maxRequestDateSkew) {
+		return ViesInfo{}, &ViesError{StatusCode: status, Message: "missing, malformed, or stale VIES request date"}
+	}
 	return info, nil
 }
 
 func viesResponseMatches(info ViesInfo, countryCode, vatNumber string) bool {
-	respCountry := strings.ToUpper(strings.TrimSpace(info.CountryCode))
+	respCountry := asciiUpper(trimASCII(info.CountryCode))
 	respNumber := normalizeViesNumber(info.VATNumber)
-	reqCountry := strings.ToUpper(strings.TrimSpace(countryCode))
+	reqCountry := asciiUpper(trimASCII(countryCode))
 	reqNumber := normalizeViesNumber(vatNumber)
 	if info.Valid {
 		return respCountry == reqCountry && respNumber == reqNumber
@@ -212,7 +259,34 @@ func viesResponseMatches(info ViesInfo, countryCode, vatNumber string) bool {
 }
 
 func normalizeViesNumber(number string) string {
-	return strings.ReplaceAll(strings.ToUpper(strings.TrimSpace(number)), " ", "")
+	return strings.ReplaceAll(asciiUpper(trimASCII(number)), " ", "")
+}
+
+func viesRequestDateValid(raw string, now time.Time, maxSkew time.Duration) bool {
+	reqDate, ok := parseViesRequestDate(raw)
+	if !ok {
+		return false
+	}
+	diff := now.Sub(reqDate)
+	if diff < 0 {
+		diff = -diff
+	}
+	return diff <= maxSkew
+}
+
+func parseViesRequestDate(raw string) (time.Time, bool) {
+	trimmed := trimASCII(raw)
+	matches := viesDatePattern.FindStringSubmatch(trimmed)
+	if matches == nil {
+		return time.Time{}, false
+	}
+	datePart, tzPart := matches[1], matches[2]
+	if tzPart == "" || tzPart == "Z" {
+		t, err := time.Parse(time.DateOnly, datePart)
+		return t, err == nil
+	}
+	t, err := time.Parse("2006-01-02T15:04:05Z07:00", datePart+"T00:00:00"+tzPart)
+	return t, err == nil
 }
 
 func isTimeout(err error) bool {
@@ -223,7 +297,7 @@ func isTimeout(err error) bool {
 // IsTransientViesFault reports whether faultString contains a retryable VIES fault code.
 // PHP equivalent: Vies\ViesServiceUnavailableException::isTransientFault.
 func IsTransientViesFault(faultString string) bool {
-	upper := strings.ToUpper(faultString)
+	upper := asciiUpper(faultString)
 	for _, code := range [...]string{
 		"MS_UNAVAILABLE", "SERVICE_UNAVAILABLE", "TIMEOUT",
 		"MS_MAX_CONCURRENT_REQ", "GLOBAL_MAX_CONCURRENT_REQ", "IP_BLOCKED",
@@ -322,8 +396,10 @@ func parseViesSOAPResponse(data []byte) (ViesInfo, *ViesError) {
 				if field == "invalid" {
 					return ViesInfo{}, malformed
 				}
-				if _, exists := fields[field]; exists {
-					return ViesInfo{}, malformed
+				if field != "" {
+					if _, exists := fields[field]; exists {
+						return ViesInfo{}, malformed
+					}
 				}
 			}
 		case xml.EndElement:
@@ -342,11 +418,11 @@ func parseViesSOAPResponse(data []byte) (ViesInfo, *ViesError) {
 		}
 	}
 	if payload == "Fault" {
-		code, reason := strings.TrimSpace(fields["faultcode"]), strings.TrimSpace(fields["faultstring"])
+		code, reason := trimASCII(fields["faultcode"]), trimASCII(fields["faultstring"])
 		return ViesInfo{}, &ViesError{FaultCode: code, FaultString: reason, Message: "SOAP fault",
 			Transient: IsTransientViesFault(code) || IsTransientViesFault(reason)}
 	}
-	valid := strings.TrimSpace(fields["valid"])
+	valid := trimASCII(fields["valid"])
 	if payload != "checkVatResponse" || (valid != "true" && valid != "false") {
 		return ViesInfo{}, &ViesError{Message: "missing or invalid SOAP validity field"}
 	}
@@ -357,7 +433,7 @@ func parseViesSOAPResponse(data []byte) (ViesInfo, *ViesError) {
 }
 
 func viesFieldNamespace(namespace string) bool {
-	return namespace == "" || namespace == viesNamespace
+	return namespace == viesNamespace
 }
 
 func viesResponseField(path []xml.Name) string {

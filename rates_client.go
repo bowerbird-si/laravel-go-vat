@@ -71,7 +71,7 @@ func NewIbericodeRatesClient(options ...RatesClientOption) (*IbericodeRatesClien
 			opt(&cfg)
 		}
 	}
-	endpoint, client, err := cfg.build(boundedRedirect)
+	endpoint, client, err := cfg.build(nil)
 	if err != nil {
 		return nil, err
 	}

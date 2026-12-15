@@ -370,11 +370,18 @@ func TestConformanceVies(t *testing.T) {
 						if _, hasVN := fields["vatNumber"]; !hasVN {
 							fields["vatNumber"] = c.Number
 						}
+						if _, hasRD := fields["requestDate"]; !hasRD {
+							fields["requestDate"] = "2026-01-15+01:00"
+						}
 					}
 					_, _ = w.Write([]byte(soapCheckVatEnvelope(fields)))
 				}))
 				defer srv.Close()
-				client, err := vat.NewViesClient(vat.WithViesEndpoint(srv.URL), vat.AllowInsecureViesHTTP())
+				client, err := vat.NewViesClient(
+					vat.WithViesEndpoint(srv.URL),
+					vat.AllowInsecureViesHTTP(),
+					vat.WithViesClock(func() time.Time { return time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC) }),
+				)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -411,11 +418,18 @@ func TestConformanceVies(t *testing.T) {
 						if _, hasVN := fields["vatNumber"]; !hasVN {
 							fields["vatNumber"] = c.Number
 						}
+						if _, hasRD := fields["requestDate"]; !hasRD {
+							fields["requestDate"] = "2026-01-15+01:00"
+						}
 					}
 					_, _ = w.Write([]byte(soapCheckVatEnvelope(fields)))
 				}))
 				defer srv.Close()
-				client, err := vat.NewViesClient(vat.WithViesEndpoint(srv.URL), vat.AllowInsecureViesHTTP())
+				client, err := vat.NewViesClient(
+					vat.WithViesEndpoint(srv.URL),
+					vat.AllowInsecureViesHTTP(),
+					vat.WithViesClock(func() time.Time { return time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC) }),
+				)
 				if err != nil {
 					t.Fatal(err)
 				}

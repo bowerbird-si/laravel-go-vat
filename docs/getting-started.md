@@ -30,8 +30,8 @@ func main() {
 	fmt.Println(vat.ValidateVATNumberFormat("NL000000000B00"))
 	fmt.Println(vat.IsCountryCodeInEU("NL"))
 
-	// Pass verified=true only after VIES confirms registration.
-	decision, err := vat.EvaluateReverseCharge("NL", "BE", true)
+	// Unverified cross-border EU customer (destination VAT applies until VIES confirms a matching VAT number).
+	decision, err := vat.EvaluateReverseCharge("NL", "BE", false)
 	if err != nil {
 		panic(err)
 	}
@@ -44,7 +44,7 @@ Output:
 ```text
 true
 true
-eu_reverse_charge true false
+eu_destination_vat false true
 ```
 
 ## Register the Laravel for Go adapter

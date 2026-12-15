@@ -33,8 +33,15 @@ type ReverseChargeDecision struct {
 	CustomerCountry string
 }
 
-// EvaluateReverseCharge applies the package's reverse-charge rules using the
-// upstream VAT territory list. Set customerVATVerified only after a successful VIES check.
+// EvaluateReverseCharge applies general EU B2B reverse-charge rules using the
+// upstream 34-entry EU VAT territory list ([IsCountryCodeInEU]).
+//
+// Callers must pass customerVATVerified = true only after VIES verifies an
+// active VAT registration that belongs to the customer and matches
+// customerCountry (accounting for Greece's "EL" VAT prefix vs ISO "GR").
+// Northern Ireland ("XI") is in the upstream EU list for goods under the
+// Windsor Framework; cross-border services involving Northern Ireland follow
+// UK rules rather than EU goods rules.
 func EvaluateReverseCharge(merchantCountry, customerCountry string, customerVATVerified bool) (ReverseChargeDecision, error) {
 	if !HasCountryCode(merchantCountry) || !HasCountryCode(customerCountry) {
 		return ReverseChargeDecision{}, ErrInvalidCountryCode

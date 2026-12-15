@@ -39,6 +39,11 @@ func TestGeolocatorLookups(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if name == "" {
+			if _, ok := locator.service.(*IP2CClient); !ok {
+				t.Fatalf("default geolocator service = %T, want *IP2CClient", locator.service)
+			}
+		}
 		before := calls.Load()
 		for _, invalid := range []string{"", "2001:db8::1%test", "192.0.2.1/extra", "192.0.2.1?key=value", " 192.0.2.1"} {
 			if got, err := locator.LocateIPAddress(t.Context(), invalid); got != "" || err != nil {
@@ -97,6 +102,24 @@ func TestGeolocatorFailures(t *testing.T) {
 	cancel()
 	if got, err := locator.LocateIPAddress(ctx, "192.0.2.3"); !errors.Is(err, context.Canceled) || got != "" {
 		t.Errorf("canceled lookup = %q, %v", got, err)
+	}
+
+	var otherHit atomic.Bool
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		otherHit.Store(true)
+		fmt.Fprint(w, "1;BE;BEL;Belgium")
+	}))
+	defer other.Close()
+	cross := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusFound)
+	}))
+	defer cross.Close()
+	crossLoc, err := NewGeolocator("", WithGeolocationBaseURL(cross.URL), AllowInsecureGeolocationHTTP())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := crossLoc.LocateIPAddress(t.Context(), "192.0.2.3"); err == nil || got != "" || otherHit.Load() {
+		t.Errorf("cross-origin geolocation redirect = (%q, %v), otherHit=%t", got, err, otherHit.Load())
 	}
 }
 

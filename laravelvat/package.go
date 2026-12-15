@@ -40,7 +40,7 @@ func (p *Package) Register(app *laravel.Registrar) error {
 			change(&cfg)
 		}
 	}
-	svc, err := newService(cfg)
+	svc, err := newService(cfg, app.Config().Cache.Prefix)
 	if err != nil {
 		return fmt.Errorf("laravelvat: %w", err)
 	}
@@ -49,15 +49,16 @@ func (p *Package) Register(app *laravel.Registrar) error {
 }
 
 type service struct {
-	validator  *vat.Validator
-	vies       vat.ViesChecker
-	rates      *vat.Rates
-	geolocator *vat.Geolocator
-	countries  *vat.Countries
-	config     Config
+	validator   *vat.Validator
+	vies        vat.ViesChecker
+	rates       *vat.Rates
+	geolocator  *vat.Geolocator
+	countries   *vat.Countries
+	config      Config
+	cachePrefix string
 }
 
-func newService(cfg Config) (*service, error) {
+func newService(cfg Config, cachePrefix string) (*service, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -92,6 +93,7 @@ func newService(cfg Config) (*service, error) {
 	case cfg.usesLaravelCache():
 		store, err := NewCacheRatesStore(
 			WithCacheStoreName(cfg.RatesCacheStore),
+			WithCachePrefix(cachePrefix),
 			WithCacheKey(cfg.RatesCacheKey),
 			WithStaleTTL(cfg.RatesStaleTTL),
 			WithMaxCacheBytes(cfg.RatesMaxResponseBytes),
@@ -112,7 +114,7 @@ func newService(cfg Config) (*service, error) {
 	countries := vat.NewCountries()
 	return &service{
 		validator: vat.NewValidator(vat.WithViesClient(vies)), vies: vies,
-		rates: rates, geolocator: geolocator, countries: &countries, config: cfg,
+		rates: rates, geolocator: geolocator, countries: &countries, config: cfg, cachePrefix: cachePrefix,
 	}, nil
 }
 
