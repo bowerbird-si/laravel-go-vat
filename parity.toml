@@ -5,37 +5,347 @@ schema = 1
 [upstream]
 package = "ibericode/vat"
 version = "2.2.2"
-commit = "bfe46f42edf5ff64d9aa3e51185d6e5c25200f49"     # the full commit SHA of that release
+commit = "bfe46f42edf5ff64d9aa3e51185d6e5c25200f49"
 license = "MIT"
 url = "https://github.com/ibericode/vat"
 
-[environment]
-# The normative PHP environment, pinned by digest. Fixtures generated elsewhere are not committed.
-image = "dunglas/frankenphp:1.13.1-php8.4-bookworm@sha256:433c1d21d37e256069cd65fbb475cc0d2f75240e49a20584712bbe155b033814"
-php = "8.4"
-
-[environment.packages]
-"ibericode/vat" = "2.2.2"
-
-[regenerate]
-setup = "install-php-extensions @composer >/dev/null"
-command = "conformance/generate.sh"
-outputs = ["conformance/fixtures"]
-
 [fixtures]
-count = 0
-source = "self"
+# The fixtures come from their owner, the Rust port of ibericode/vat.
+# `scripts/kit parity sync` copies them into `path`; ability ids are shared.
+count = 234
+source = "github.com/bowerbird-si/laravel-rust-vat@8dd14684d9e8466bb5704d77f937ac37a7199645:conformance"
+path = "testdata/conformance"
 
 [parity]
-level = "partial"
+level = "full"
 verified = 2026-12-15
 
-# One row per upstream ability, all `planned` at first. Mark at least one row core = true.
-# A covered ability names specific tests or cases, for example:
-# tests = ["tests/limit.rs::multibyte_ellipsis", "conformance/cases/str.json#limit-multibyte"]
-# See the php-parity skill.
+# --- Countries ---
+
 [[ability]]
-id = "example"
-upstream = "Replace with the first ability of ibericode/vat"
-status = "planned"
+id = "countries.list"
+upstream = "Countries (Iterator over all 250 ISO-3166-1-alpha2 country codes plus XI)"
+status = "covered"
 core = true
+tests = [
+  "countries_test.go::TestCountries",
+  "conformance_test.go::TestConformanceCountries",
+  "testdata/conformance/fixtures/countries.json#countries-all-entries",
+]
+
+[[ability]]
+id = "countries.has_code"
+upstream = "Countries::hasCountryCode(string $code)"
+status = "covered"
+core = true
+tests = [
+  "countries_test.go::TestCountries",
+  "conformance_test.go::TestConformanceCountries",
+  "testdata/conformance/fixtures/countries.json#countries-has-nl",
+  "testdata/conformance/fixtures/countries.json#countries-has-xi",
+  "testdata/conformance/fixtures/countries.json#countries-has-el-false",
+  "testdata/conformance/fixtures/countries.json#countries-has-lowercase-false",
+]
+
+[[ability]]
+id = "countries.get_name"
+upstream = "Countries::offsetGet(string $code)"
+status = "covered"
+core = true
+tests = [
+  "countries_test.go::TestCountries",
+  "conformance_test.go::TestConformanceCountries",
+  "testdata/conformance/fixtures/countries.json#countries-get-nl",
+  "testdata/conformance/fixtures/countries.json#countries-get-xi",
+  "testdata/conformance/fixtures/countries.json#countries-get-tr",
+  "testdata/conformance/fixtures/countries.json#countries-get-foo-error",
+]
+
+[[ability]]
+id = "countries.eu_codes"
+upstream = "Countries::getCountryCodesInEU()"
+status = "covered"
+core = true
+tests = [
+  "countries_test.go::TestCountryCodesInEU",
+  "conformance_test.go::TestConformanceCountries",
+  "testdata/conformance/fixtures/countries.json#countries-eu-codes",
+]
+
+[[ability]]
+id = "countries.is_eu"
+upstream = "Countries::isCountryCodeInEU(string $code)"
+status = "covered"
+core = true
+tests = [
+  "countries_test.go::TestCountryCodesInEU",
+  "conformance_test.go::TestConformanceCountries",
+  "testdata/conformance/fixtures/countries.json#countries-is-eu-nl",
+  "testdata/conformance/fixtures/countries.json#countries-is-eu-xi",
+  "testdata/conformance/fixtures/countries.json#countries-is-eu-gb-false",
+  "testdata/conformance/fixtures/countries.json#countries-is-eu-el-false",
+]
+
+[[ability]]
+id = "countries.immutable"
+upstream = "Countries::offsetSet() and Countries::offsetUnset() throw Exception"
+status = "diverged"
+core = false
+reason = "Go exposes a read-only Countries type returning slice copies instead of runtime mutation methods that throw exceptions."
+tests = [
+  "countries_test.go::TestCountries",
+  "conformance_test.go::TestConformanceCountries",
+  "testdata/conformance/fixtures/countries.json#countries-immutable-set",
+  "testdata/conformance/fixtures/countries.json#countries-immutable-unset",
+]
+
+# --- Validator ---
+
+[[ability]]
+id = "validator.vat_format"
+upstream = "Validator::validateVatNumberFormat(string $vatNumber)"
+status = "covered"
+core = true
+tests = [
+  "validator_test.go::TestValidateVATNumberFormat",
+  "conformance_test.go::TestConformanceValidator",
+  "testdata/conformance/fixtures/validator.json#vat-format-valid-nl",
+  "testdata/conformance/fixtures/validator.json#vat-format-valid-xi-12-spaced",
+  "testdata/conformance/fixtures/validator.json#vat-format-invalid-gr-iso-prefix",
+]
+
+[[ability]]
+id = "validator.vat_format_trailing_newline"
+upstream = "Validator::validateVatNumberFormat() trailing newline matching"
+status = "diverged"
+core = false
+reason = "Go anchors VAT format patterns strictly to full-string boundaries and rejects trailing newlines and control characters; PHP's PCRE `$` without the `D` modifier accepts a trailing newline."
+tests = [
+  "validator_test.go::TestValidateVATNumberFormat",
+  "conformance_test.go::TestConformanceValidator",
+  "testdata/conformance/fixtures/validator.json#vat-format-trailing-newline-php",
+]
+
+[[ability]]
+id = "validator.vat_existence"
+upstream = "Validator::validateVatNumber(string $vatNumber)"
+status = "covered"
+core = true
+tests = [
+  "validator_test.go::TestValidatorVerification",
+  "conformance_test.go::TestConformanceValidator",
+  "testdata/conformance/fixtures/validator.json#vat-existence-valid",
+  "testdata/conformance/fixtures/validator.json#vat-existence-gr-short-circuits",
+  "testdata/conformance/fixtures/validator.json#vat-existence-vies-unavailable",
+]
+
+[[ability]]
+id = "validator.country_code"
+upstream = "Validator::validateCountryCode(string $countryCode)"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceValidator",
+  "testdata/conformance/fixtures/validator.json#country-code-valid-nl",
+  "testdata/conformance/fixtures/validator.json#country-code-invalid-lowercase",
+  "testdata/conformance/fixtures/validator.json#country-code-invalid-el",
+]
+
+[[ability]]
+id = "validator.ip_address"
+upstream = "Validator::validateIpAddress(string $ipAddress)"
+status = "covered"
+core = true
+tests = [
+  "validator_test.go::TestValidateIPAddress",
+  "conformance_test.go::TestConformanceValidator",
+  "testdata/conformance/fixtures/validator.json#ip-valid-testnet1",
+  "testdata/conformance/fixtures/validator.json#ip-invalid-priv-192-168",
+  "testdata/conformance/fixtures/validator.json#ip-invalid-ipv6-mapped-pub",
+]
+
+# --- VIES ---
+
+[[ability]]
+id = "vies.check_vat"
+upstream = "Vies\\Client::checkVat(string $countryCode, string $vatNumber)"
+status = "covered"
+core = true
+tests = [
+  "vies_test.go::TestViesClientRequest",
+  "conformance_test.go::TestConformanceVies",
+  "testdata/conformance/fixtures/vies.json#vies-check-vat-valid",
+  "testdata/conformance/fixtures/vies.json#vies-check-vat-invalid",
+  "testdata/conformance/fixtures/vies.json#vies-check-vat-missing-valid",
+]
+
+[[ability]]
+id = "vies.get_info"
+upstream = "Vies\\Client::getInfo(string $countryCode, string $vatNumber)"
+status = "covered"
+core = true
+tests = [
+  "vies_test.go::TestViesClientRequest",
+  "vies_test.go::TestParseViesSOAPResponse",
+  "conformance_test.go::TestConformanceVies",
+  "testdata/conformance/fixtures/vies.json#vies-get-info-synthetic",
+]
+
+[[ability]]
+id = "vies.transient_faults"
+upstream = "Vies\\ViesServiceUnavailableException::isTransientFault(string $faultString)"
+status = "covered"
+core = true
+tests = [
+  "vies_test.go::TestViesSOAPFaults",
+  "conformance_test.go::TestConformanceVies",
+  "testdata/conformance/fixtures/vies.json#vies-transient-ms-unavailable",
+  "testdata/conformance/fixtures/vies.json#vies-transient-wrapped",
+  "testdata/conformance/fixtures/vies.json#vies-definitive-invalid-input",
+]
+
+[[ability]]
+id = "vies.timeout"
+upstream = "Vies\\Client::__construct(int $timeout = 10)"
+status = "covered"
+core = false
+tests = [
+  "vies_test.go::TestViesLimits",
+  "vies_test.go::TestViesHTTPFailures",
+]
+
+# --- Rates ---
+
+[[ability]]
+id = "rates.rate_standard_const"
+upstream = "Rates::RATE_STANDARD"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceRates",
+  "testdata/conformance/fixtures/rates.json#rates-constant-standard",
+]
+
+[[ability]]
+id = "rates.for_country"
+upstream = "Rates::getRateForCountry(string $countryCode, string $level = 'standard')"
+status = "covered"
+core = true
+tests = [
+  "rates_test.go::TestRatesCaching",
+  "rates_test.go::TestRatesInMemoryRefreshAfterInterval",
+]
+
+[[ability]]
+id = "rates.for_country_on_date"
+upstream = "Rates::getRateForCountryOnDate(string $countryCode, DateTimeInterface $datetime, string $level = 'standard')"
+status = "covered"
+core = true
+tests = [
+  "rates_test.go::TestRatesConcurrentLookup",
+  "conformance_test.go::TestConformanceRates",
+  "testdata/conformance/fixtures/rates.json#rates-on-date-2011-standard",
+  "testdata/conformance/fixtures/rates.json#rates-on-date-2019-boundary-reduced",
+  "testdata/conformance/fixtures/rates.json#rates-on-date-unsorted-periods",
+  "testdata/conformance/fixtures/rates.json#rates-on-date-before-earliest",
+]
+
+[[ability]]
+id = "rates.file_cache"
+upstream = "Rates JSON file cache (storagePath, refreshInterval = 43200, atomic write, corrupt-cache recovery)"
+status = "covered"
+core = true
+tests = [
+  "rates_test.go::TestFileRatesStore",
+  "rates_test.go::TestRatesCaching",
+  "conformance_test.go::TestConformanceRates",
+  "testdata/conformance/fixtures/rates.json#rates-cache-roundtrip",
+  "testdata/conformance/fixtures/rates.json#rates-cache-unreadable-garbage",
+  "testdata/conformance/fixtures/rates.json#rates-cache-unreadable-bad-date",
+]
+
+[[ability]]
+id = "rates.stale_fallback"
+upstream = "Rates falls back to stale cache when remote Client throws ClientException"
+status = "covered"
+core = true
+tests = [
+  "rates_test.go::TestRatesCaching",
+  "rates_test.go::TestRatesInMemoryRefreshAfterInterval",
+  "conformance_test.go::TestConformanceRates",
+  "testdata/conformance/fixtures/rates.json#rates-cache-stale-fallback",
+  "testdata/conformance/fixtures/rates.json#rates-cache-missing-client-error",
+]
+
+[[ability]]
+id = "rates.client_parse"
+upstream = "Clients\\IbericodeVatRatesClient::fetch() and JSON response parsing"
+status = "covered"
+core = true
+tests = [
+  "rates_test.go::TestParseRatesResponse",
+  "rates_test.go::TestIbericodeRatesClient",
+  "conformance_test.go::TestConformanceRates",
+  "testdata/conformance/fixtures/rates.json#rates-client-parse-valid",
+  "testdata/conformance/fixtures/rates.json#rates-client-parse-missing-items",
+]
+
+[[ability]]
+id = "rates.period"
+upstream = "Period (effective_from, getRate, getRates)"
+status = "covered"
+core = false
+tests = [
+  "rates_test.go::TestParseRatesResponse",
+  "conformance_test.go::TestConformanceRates",
+  "testdata/conformance/fixtures/rates.json#rates-on-date-invalid-level",
+]
+
+# --- Geolocation ---
+
+[[ability]]
+id = "geolocation.geolocator"
+upstream = "Geolocator::__construct(string $service = 'ip2c.org') and locateIpAddress(string $ipAddress)"
+status = "covered"
+core = true
+tests = [
+  "geolocator_test.go::TestGeolocatorLookups",
+  "conformance_test.go::TestConformanceGeolocation",
+  "testdata/conformance/fixtures/geolocation.json#geolocator-default-construct",
+  "testdata/conformance/fixtures/geolocation.json#geolocator-invalid-service",
+]
+
+[[ability]]
+id = "geolocation.ip2c"
+upstream = "Geolocation\\IP2C::locateIpAddress(string $ipAddress)"
+status = "covered"
+core = true
+tests = [
+  "geolocator_test.go::TestGeolocatorLookups",
+  "geolocator_test.go::TestGeolocationParsers",
+  "conformance_test.go::TestConformanceGeolocation",
+  "testdata/conformance/fixtures/geolocation.json#geolocator-empty-ip-ip2c",
+]
+
+[[ability]]
+id = "geolocation.ip2country"
+upstream = "Geolocation\\IP2Country::locateIpAddress(string $ipAddress)"
+status = "covered"
+core = false
+tests = [
+  "geolocator_test.go::TestGeolocatorLookups",
+  "geolocator_test.go::TestGeolocationParsers",
+  "conformance_test.go::TestConformanceGeolocation",
+  "testdata/conformance/fixtures/geolocation.json#geolocator-empty-ip-ip2country",
+]
+
+[[ability]]
+id = "geolocation.ip_validation"
+upstream = "Geolocation clients reject non-IP strings before constructing outbound HTTP URLs"
+status = "diverged"
+core = false
+reason = "Go validates IP addresses with netip.ParseAddr (rejecting zone IDs and non-IP strings) before constructing outbound geolocation URLs, returning an empty string without sending a network request."
+tests = [
+  "geolocator_test.go::TestGeolocatorLookups",
+  "geolocator_test.go::TestGeolocatorFailures",
+]

@@ -1,6 +1,6 @@
 {
-    "name": "bowerbird-si/laravel-go-vat-conformance",
-    "description": "The PHP oracle for laravel-go-vat's conformance fixtures.",
+    "name": "bowerbird-si/laravel-rust-vat-conformance",
+    "description": "The PHP oracle for laravel-rust-vat's conformance fixtures.",
     "type": "project",
     "license": "MIT",
     "require": {

@@ -1,4 +1,5 @@
-// Package vat is a Go port of ibericode/vat: EU VAT number validation, VIES verification, VAT rates, country helpers and IP geolocation for Go and Laravel for Go.
+// Package vat checks EU VAT number formats and verifies registrations with VIES.
+// It also provides VAT rates, country metadata, IP geolocation, and reverse-charge decisions.
 //
-// Upstream: https://github.com/ibericode/vat
+// The core API uses the Go standard library and follows ibericode/vat v2.2.2.
 package vat
