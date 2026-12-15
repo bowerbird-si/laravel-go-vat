@@ -119,7 +119,7 @@ id = "validator.vat_format_trailing_newline"
 upstream = "Validator::validateVatNumberFormat() trailing newline matching"
 status = "diverged"
 core = false
-reason = "Go anchors VAT format patterns strictly to full-string boundaries and rejects trailing newlines and control characters; PHP's PCRE `$` without the `D` modifier accepts a trailing newline."
+reason = "Matches the full input string and rejects trailing newlines and control characters here; PHP's regex matches a trailing newline."
 tests = [
   "validator_test.go::TestValidateVATNumberFormat",
   "conformance_test.go::TestConformanceValidator",
@@ -343,10 +343,10 @@ tests = [
 
 [[ability]]
 id = "geolocation.ip_validation"
-upstream = "Geolocation\\IP2C and Geolocation\\IP2Country accept unvalidated IP strings (IP2C URL-encodes the path segment; IP2Country appends the raw string to the query)"
+upstream = "Geolocation\\IP2C::locateIpAddress and Geolocation\\IP2Country::locateIpAddress input handling"
 status = "diverged"
 core = false
-reason = "Go validates IP addresses with netip.ParseAddr (rejecting zone IDs and non-IP strings) before constructing outbound geolocation URLs, returning an empty string without sending a network request."
+reason = "Accepts only a valid IP address (without zone ID) here and returns an empty string without making a request otherwise; PHP passes the string through."
 tests = [
   "geolocator_test.go::TestGeolocatorLookups",
   "geolocator_test.go::TestGeolocatorFailures",

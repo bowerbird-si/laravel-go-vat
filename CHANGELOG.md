@@ -6,6 +6,12 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-15
+
+### Changed
+
+- Reworded the `geolocation.ip_validation` and `validator.vat_format_trailing_newline` divergence notes in `parity.toml` to neutral descriptions of Go's behaviour.
+
 ## [0.1.0] - 2026-12-15
 
 Requires `go.laravel.com` v0.3.0 when using the `laravelvat` adapter (the root `vat` package uses the Go standard library only).
