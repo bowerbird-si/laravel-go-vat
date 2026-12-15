@@ -60,7 +60,13 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 
 ## Installation and configuration
 
-See the [guide](https://github.com/bowerbird-si/laravel-go-vat/blob/main/docs/index.md).
+```sh
+go get github.com/bowerbird-si/laravel-go-vat
+```
+
+Import `github.com/bowerbird-si/laravel-go-vat` for the stdlib-only core (`Countries`, `Validator`, `ViesClient`, `Rates`, `Geolocator`, and B2B reverse-charge evaluation). Import `github.com/bowerbird-si/laravel-go-vat/laravelvat` to register `laravelvat.New()` in `laravel.Options.Packages`, back VAT rates with Laravel's cache, and attach `laravelvat.NewRule` to validated forms.
+
+See [Getting started](docs/getting-started.md) and [Configuration](docs/configuration.md) for `VAT_*` environment variables, caching options, and security details.
 
 ## Compatibility
 
@@ -71,13 +77,15 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-vat/blob/main/docs/in
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-46 tests · 234 PHP fixtures · 6 fuzz targets (counted by `kit readme`)
+48 tests · 234 PHP fixtures · 6 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
 ## Related packages
 
 - [`laravel-rust-vat`](https://github.com/bowerbird-si/laravel-rust-vat): the Rust version of this package.
+- [`laravel-go-iban`](https://github.com/bowerbird-si/laravel-go-iban) ([docs](https://oss.bowerbird.si/go-iban/)): validate and format IBAN bank account numbers.
+- [`laravel-go-countries`](https://github.com/bowerbird-si/laravel-go-countries): country metadata, currencies, and Laravel validation rules.
 <!-- /kit:related -->
 
 ## Contributing

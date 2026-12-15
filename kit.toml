@@ -24,9 +24,13 @@ listed = false                  # true once the package's listing on oss.bowerbi
 scorecard_badge = false         # true once an OpenSSF Scorecard report is published
 # twin = "goblade"       # optional, for Rust and Go packages with different names
 
-# [[readme.related]]
-# package = "oxblade-icons"
-# why = "Icon components for oxblade templates"
+[[readme.related]]
+package = "laravel-go-iban"
+why = "Validate and format IBAN bank account numbers"
+
+[[readme.related]]
+package = "laravel-go-countries"
+why = "Country metadata, currencies, and Laravel validation rules"
 
 [ci]
 services = []                   # postgres, redis, mysql: started by `kit ci` in CI
