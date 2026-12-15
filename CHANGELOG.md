@@ -6,6 +6,18 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-15
+
+Requires `go.laravel.com` v0.3.0 when using the `laravelvat` adapter (the root `vat` package uses the Go standard library only).
+
 ### Added
 
-- The package scaffold.
+- Standard-library-only `vat` core package porting `ibericode/vat` v2.2.2:
+  - 250 country names (ISO 3166-1 alpha-2 plus `XI`) and the upstream 34-entry EU VAT territory list (`Countries`).
+  - EU VAT number format validation across 29 member-state and territory prefixes, country code validation, and public IPv4/IPv6 validation (`Validator`).
+  - Fail-closed VIES SOAP 1.1 verification (`ViesClient`) with XML directive rejection, mandatory VIES namespace enforcement, ASCII-only normalization, `<countryCode>`/`<vatNumber>` response binding, `<requestDate>` freshness checks, and transient fault classification (`ErrViesServiceUnavailable`).
+  - Historical and current EU VAT rates (`Rates`, `IbericodeRatesClient`, `FileRatesStore`) with date-only calendar-day matching across time zones, bounded same-origin HTTP fetching, atomic `0600` JSON file caching, future-timestamp rejection, and stale-while-error fallback.
+  - IP geolocation (`Geolocator`, `IP2CClient`, `IP2CountryClient`) with pre-request IP validation and same-origin redirects.
+  - EU B2B reverse-charge helpers (`EvaluateReverseCharge`, `ShouldReverseCharge`).
+- `laravelvat` Laravel for Go v0.3.0 adapter with `VAT_*` environment configuration (`Config`), `laravel.Package` registration (`Package`), a cache-backed rates store enforcing pre-decode byte limits and `CACHE_PREFIX` scoping (`CacheRatesStore`), and a fail-closed validation rule (`Rule`).
+- Conformance suite verified against 234 PHP 8.4.27 fixtures (23 covered, 3 diverged, 0 planned — `full` parity), seven Go fuzz targets, synthetic test-data scanner, threat model, and user documentation.
