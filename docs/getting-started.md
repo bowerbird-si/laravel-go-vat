@@ -5,7 +5,7 @@ Install `laravel-go-vat`, validate EU VAT numbers and reverse-charge rules with 
 ## Prerequisites
 
 - Go 1.27 or newer
-- Laravel for Go v0.3.0 when importing the `laravelvat` adapter
+- Laravel for Go v0.4.0 when importing the `laravelvat` adapter
 
 ## Install
 

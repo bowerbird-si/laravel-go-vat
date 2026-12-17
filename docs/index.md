@@ -2,7 +2,7 @@
 
 Go port of `ibericode/vat` for EU VAT number validation, VIES verification, VAT rate lookup, country metadata, B2B reverse charge, and IP geolocation.
 
-The root module `github.com/bowerbird-si/laravel-go-vat` uses the Go standard library only and works in any Go service, worker, or CLI. The `laravelvat` subpackage integrates with Laravel for Go v0.3.0 by adding `VAT_*` configuration, per-application services, a cache-backed rates store, and a validation rule.
+The root module `github.com/bowerbird-si/laravel-go-vat` uses the Go standard library only and works in any Go service, worker, or CLI. The `laravelvat` subpackage integrates with Laravel for Go v0.4.0 by adding `VAT_*` configuration, per-application services, a cache-backed rates store, and a validation rule.
 
 ## Reading order
 
